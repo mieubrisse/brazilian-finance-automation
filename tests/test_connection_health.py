@@ -7,9 +7,11 @@ the values Pluggy showed throughout the ten-week outage, so a check only passes
 these tests by looking at the signals that actually discriminate.
 """
 
+import traceback
 from datetime import datetime, timezone
 
 import pytest
+import requests
 from freezegun import freeze_time
 from my_pluggy import check_connection_health
 from schemas import ProblemSeverity
@@ -266,3 +268,67 @@ def test_connection_lookup_failure_fails_loudly(pluggy, requests_mock):
 
     with pytest.raises(RuntimeError, match="HTTP 500"):
         check_health()
+
+
+# A connection id in Pluggy's real format. Synthetic, like everything here.
+ITEM_ID = "0f0f0f0f-1111-4222-8333-44445555abcd"
+ABBREVIATED_ITEM_ID = "0f0f0f0f...abcd"
+
+
+def get_lookup_failure_text(pluggy, requests_mock, **item_response) -> str:
+    """How the run log would show a failed lookup of ITEM_ID, chained errors too."""
+    requests_mock.get(
+        f"https://api.pluggy.ai/accounts/{ACCOUNT_ID}",
+        json={"id": ACCOUNT_ID, "itemId": ITEM_ID},
+    )
+    requests_mock.get(f"https://api.pluggy.ai/items/{ITEM_ID}", **item_response)
+
+    with pytest.raises(RuntimeError) as failure:
+        check_health()
+    return "".join(traceback.format_exception(failure.value))
+
+
+def test_connection_lookup_failure_names_it_without_its_full_id(pluggy, requests_mock):
+    # KEV-1513: item ids are not repository secrets, so GitHub would print one
+    # in full in this public repository's log. Pluggy's body can quote it too.
+    failure_text = get_lookup_failure_text(
+        pluggy,
+        requests_mock,
+        status_code=404,
+        json={"message": f"Item {ITEM_ID.upper()} not found"},
+    )
+
+    assert "HTTP 404" in failure_text
+    assert f"fetching bank connection '{ABBREVIATED_ITEM_ID}'" in failure_text
+    assert ITEM_ID not in failure_text.lower()
+
+
+def test_unreachable_connection_lookup_names_it_without_its_full_id(
+    pluggy, requests_mock
+):
+    # The message `requests` really gives: it quotes the URL, id included.
+    failure_text = get_lookup_failure_text(
+        pluggy,
+        requests_mock,
+        exc=requests.ConnectionError(
+            f"Max retries exceeded with url: /items/{ITEM_ID}"
+        ),
+    )
+
+    assert "Max retries exceeded" in failure_text
+    assert f"fetching bank connection '{ABBREVIATED_ITEM_ID}'" in failure_text
+    assert ITEM_ID not in failure_text
+
+
+def test_error_reported_by_pluggy_is_stated_without_full_ids(pluggy):
+    pluggy.add_account(
+        ACCOUNT_ID,
+        last_updated_at=ago(NOW, hours=10),
+        consent_expires_at=FAR_FUTURE_CONSENT,
+        error={"message": f"Item {ITEM_ID} failed"},
+    )
+
+    description = check_health().problems[0].description
+
+    assert f"Item {ABBREVIATED_ITEM_ID} failed" in description
+    assert ITEM_ID not in description

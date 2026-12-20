@@ -16,7 +16,6 @@ jobs:
     env:
       PLUGGY_CLIENT_ID: ${{ secrets.PLUGGY_CLIENT_ID }}
       PLUGGY_CLIENT_SECRET: ${{ secrets.PLUGGY_CLIENT_SECRET }}
-      ITEM_IDS: ${{ inputs.item_ids }}
 
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -28,5 +27,12 @@ jobs:
         uses: astral-sh/setup-uv@v3
       - name: Install Python
         run: uv python install
+      # The log is world-readable, and GitHub prints every step's `env` and its
+      # `run` text with expressions filled in, masking only secrets. So the item
+      # ids must never pass through `env:` or a GitHub expression: they are
+      # read from the event file at run time, and the script masks them before
+      # it prints anything.
       - name: Report what these credentials can see
-        run: uv run python financas_automatizadas/diagnose.py
+        run: |
+          ITEM_IDS="$(jq -r '.inputs.item_ids' "$GITHUB_EVENT_PATH")" \
+            uv run python financas_automatizadas/diagnose.py
