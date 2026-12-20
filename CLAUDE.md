@@ -117,19 +117,43 @@ gh run list -R mieubrisse/brazilian-finance-automation --limit 10
 gh run view <run-id> -R mieubrisse/brazilian-finance-automation --log
 ```
 
-Then ask what the credentials can see. Pluggy deliberately exposes **no endpoint
-that lists Items** — so the ids have to be read off the Items list of your
-Application in the dashboard and handed in:
+Then ask what the credentials can see:
 
 ```
-gh workflow run diagnose-pluggy.yml \
-  -R mieubrisse/brazilian-finance-automation \
-  -f item_ids=<item-id>,<item-id>
+gh workflow run diagnose-pluggy.yml -R mieubrisse/brazilian-finance-automation
 ```
 
-That reports, per Item, whether these credentials can see it, its status and
-timestamps, and every account under it. Account ids are printed abbreviated
-because this repository is public and its Action logs are world-readable.
+That looks up the Item behind each configured account and reports, per Item,
+whether these credentials can see it, its status and timestamps, and every
+account under it. Ids are printed abbreviated (first 8 and last 4 characters)
+and balances not at all, because this repository is public and its Action logs
+are world-readable.
+
+**Never give a full Item id as a dispatch input, and do not add an input that
+takes one.** A dispatch input cannot be hidden. GitHub hands it to the runner in
+clear text, and a run re-run with debug logging publishes it in the run's
+downloadable log archive, whatever the job masks. `gh run view --log` does not
+show that file, so a clean-looking log proves nothing. The workflow declares no
+input for this reason: GitHub refuses `-f item_ids=…` with HTTP 422 and creates
+no run.
+
+An Item no configured account leads to is not found this way. The usual case is
+a bank just reconnected: the configured account id no longer resolves, and
+Pluggy deliberately exposes **no endpoint that lists Items**. Read the Item id
+off the Items list of your Application in the dashboard and put it in a
+repository secret, comma-separated for several. Only a secret will do: an
+Actions variable is printed in the log unmasked.
+
+```
+gh secret set DIAGNOSE_ITEM_IDS -R mieubrisse/brazilian-finance-automation
+```
+
+That prompts for the value. While the secret is set, a run diagnoses exactly
+those Items and not the configured ones, so delete it afterwards:
+
+```
+gh secret delete DIAGNOSE_ITEM_IDS -R mieubrisse/brazilian-finance-automation
+```
 
 Backfilling, and the rate limit that governs it
 -----------------------------------------------

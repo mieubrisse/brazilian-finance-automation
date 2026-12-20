@@ -49,8 +49,8 @@ def main() -> None:
     print("✅ Authentication succeeded -- the client id and secret are valid.")
     print("")
 
-    # An item or account these credentials cannot see is an answer. Not reaching
-    # Pluggy is no answer at all, so such a run must not go green.
+    # An item or account these credentials cannot see is an answer. Pluggy being
+    # down or unreachable is no answer at all, so such a run must not go green.
     was_everything_answered = True
     if given_item_ids:
         print(
@@ -71,7 +71,7 @@ def main() -> None:
             describe_item(item_id, api_key)
         except requests.RequestException as request_error:
             print(
-                "❌ Could not reach Pluggy: "
+                "❌ No answer from Pluggy: "
                 f"{abbreviate_ids_in(str(request_error))}"
             )
             print("")
@@ -123,13 +123,11 @@ def find_items_of_configured_accounts(api_key: str) -> tuple[list[str], bool]:
     print("Looking up the item behind each configured account...")
     for envvar, account_id in get_configured_account_ids():
         try:
-            response = requests.get(
-                url=f"{PLUGGY_URL}accounts/{account_id}",
-                headers={"accept": "application/json", "X-API-KEY": api_key},
-            )
+            response = get_answer(f"accounts/{account_id}", api_key)
+            item_id = response.json().get("itemId") if response.ok else None
         except requests.RequestException as request_error:
             print(
-                f"  ❌ {envvar}: could not reach Pluggy: "
+                f"  ❌ {envvar}: no answer from Pluggy: "
                 f"{abbreviate_ids_in(str(request_error))}"
             )
             was_every_account_answered = False
@@ -143,7 +141,11 @@ def find_items_of_configured_accounts(api_key: str) -> tuple[list[str], bool]:
             is_any_account_lost = True
             continue
 
-        item_id = response.json()["itemId"]
+        if not item_id:
+            print(f"  ❌ {envvar}: Pluggy's account record names no item")
+            was_every_account_answered = False
+            continue
+
         mask_in_action_log(item_id)
         print(f"  {envvar}: item {abbreviate(item_id)}")
         if item_id not in item_ids:
@@ -157,22 +159,43 @@ def find_items_of_configured_accounts(api_key: str) -> tuple[list[str], bool]:
 def get_configured_account_ids() -> list[tuple[str, str]]:
     """Each ACCOUNT_<n>_PLUGGY_ID that is set, with its name, counting from 0."""
     account_ids = []
+    index = 0
     while True:
-        envvar = f"ACCOUNT_{len(account_ids)}_PLUGGY_ID"
-        # GitHub passes a secret that does not exist as an empty string.
-        account_id = config(envvar, default="")
-        if not account_id:
+        envvar = f"ACCOUNT_{index}_PLUGGY_ID"
+        account_id = config(envvar, default=None)
+        if account_id is None:
             return account_ids
-        account_ids.append((envvar, account_id))
+        # GitHub passes a secret that does not exist as an empty string.
+        if account_id:
+            account_ids.append((envvar, account_id))
+        index += 1
+
+
+def get_answer(
+    path: str, api_key: str, params: dict | None = None
+) -> requests.Response:
+    """
+    Asks Pluggy, raising when it gives no verdict: an outage or a rate limit
+    says nothing about whether these credentials can see something.
+    """
+    response = requests.get(
+        url=f"{PLUGGY_URL}{path}",
+        params=params,
+        headers={"accept": "application/json", "X-API-KEY": api_key},
+    )
+    is_verdict = (
+        response.status_code < requests.codes.server_error
+        and response.status_code != requests.codes.too_many_requests
+    )
+    if not is_verdict:
+        raise requests.HTTPError(f"HTTP {response.status_code} -- {response.text}")
+    return response
 
 
 def describe_item(item_id: str, api_key: str) -> None:
     print(f"=== Item {abbreviate(item_id)} ===")
 
-    item_response = requests.get(
-        url=f"{PLUGGY_URL}items/{item_id}",
-        headers={"accept": "application/json", "X-API-KEY": api_key},
-    )
+    item_response = get_answer(f"items/{item_id}", api_key)
     if not item_response.ok:
         print(
             f"❌ These credentials CANNOT see this item: HTTP "
@@ -194,11 +217,7 @@ def describe_item(item_id: str, api_key: str) -> None:
     print(f"  Products:         {item.get('products')}")
     print(f"  Error:            {abbreviate_ids_in(str(item.get('error')))}")
 
-    accounts_response = requests.get(
-        url=f"{PLUGGY_URL}accounts",
-        params={"itemId": item_id},
-        headers={"accept": "application/json", "X-API-KEY": api_key},
-    )
+    accounts_response = get_answer("accounts", api_key, params={"itemId": item_id})
     if not accounts_response.ok:
         print(
             f"  ❌ Could not list accounts: HTTP "
