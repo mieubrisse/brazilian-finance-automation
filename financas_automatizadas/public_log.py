@@ -3,8 +3,8 @@ Keeps Pluggy identifiers out of what this pipeline prints.
 
 This repository is public, so its Action logs are world-readable the moment a
 line is printed, and GitHub hides only the values it knows to be secrets. Item
-ids are not among those: the sync reads them off Pluggy's account records, and
-the diagnose workflow is handed them by a person.
+ids are not among those: they are read off Pluggy's account records at run time,
+or listed several to one secret, which GitHub masks only as a whole.
 """
 
 import os

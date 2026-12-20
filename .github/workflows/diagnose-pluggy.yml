@@ -1,22 +1,21 @@
 name: Diagnose what the Pluggy credentials can see
 
-# Run by hand when the sync reports that an account id no longer resolves.
-# Pluggy has no endpoint that lists items, so the item ids have to be read off
-# the Items list of the application at https://dashboard.pluggy.ai and passed in.
+# Run by hand when the sync reports a broken or stale connection.
+#
+# It takes NO INPUT, on purpose: this repository is public, and a dispatch input
+# cannot be hidden. GitHub hands inputs to the runner in clear text, and a run
+# with debug logging publishes that message in its log archive, whatever the job
+# does. GitHub refuses a dispatch carrying an input this file does not declare,
+# so an item id typed by habit never reaches a run. Do not add an input for one.
+#
+# By default it diagnoses the connections behind the configured accounts. For
+# any other item, such as a connection just remade, put its id in the
+# DIAGNOSE_ITEM_IDS repository secret, and delete the secret afterwards.
 on:
   workflow_dispatch:
-    inputs:
-      item_ids:
-        description: Comma-separated Pluggy item ids, from the dashboard
-        required: true
-        type: string
 
 jobs:
   diagnose:
-    env:
-      PLUGGY_CLIENT_ID: ${{ secrets.PLUGGY_CLIENT_ID }}
-      PLUGGY_CLIENT_SECRET: ${{ secrets.PLUGGY_CLIENT_SECRET }}
-
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -27,12 +26,14 @@ jobs:
         uses: astral-sh/setup-uv@v3
       - name: Install Python
         run: uv python install
-      # The log is world-readable, and GitHub prints every step's `env` and its
-      # `run` text with expressions filled in, masking only secrets. So the item
-      # ids must never pass through `env:` or a GitHub expression: they are
-      # read from the event file at run time, and the script masks them before
-      # it prints anything.
+      # Only secrets belong in this `env`: GitHub prints it, masking only those.
       - name: Report what these credentials can see
-        run: |
-          ITEM_IDS="$(jq -r '.inputs.item_ids' "$GITHUB_EVENT_PATH")" \
-            uv run python financas_automatizadas/diagnose.py
+        env:
+          PLUGGY_CLIENT_ID: ${{ secrets.PLUGGY_CLIENT_ID }}
+          PLUGGY_CLIENT_SECRET: ${{ secrets.PLUGGY_CLIENT_SECRET }}
+          DIAGNOSE_ITEM_IDS: ${{ secrets.DIAGNOSE_ITEM_IDS }}
+          # The same accounts as in sync-to-ynab.yml.
+          ACCOUNT_0_PLUGGY_ID: ${{ secrets.ACCOUNT_0_PLUGGY_ID }}
+          ACCOUNT_1_PLUGGY_ID: ${{ secrets.ACCOUNT_1_PLUGGY_ID }}
+          ACCOUNT_2_PLUGGY_ID: ${{ secrets.ACCOUNT_2_PLUGGY_ID }}
+        run: uv run python financas_automatizadas/diagnose.py

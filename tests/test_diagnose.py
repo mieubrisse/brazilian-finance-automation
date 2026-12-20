@@ -65,7 +65,7 @@ def healthy_item(requests_mock):
 
 
 def run_diagnose(monkeypatch, capsys, item_ids: str) -> str:
-    monkeypatch.setenv("ITEM_IDS", item_ids)
+    monkeypatch.setenv("DIAGNOSE_ITEM_IDS", item_ids)
     diagnose.main()
     return capsys.readouterr().out
 
@@ -117,7 +117,7 @@ def test_unreachable_pluggy_is_reported_without_the_id(
         ),
     )
 
-    monkeypatch.setenv("ITEM_IDS", ITEM_ID)
+    monkeypatch.setenv("DIAGNOSE_ITEM_IDS", ITEM_ID)
 
     with pytest.raises(SystemExit) as exit_request:
         diagnose.main()
@@ -132,7 +132,7 @@ def test_unreachable_pluggy_is_reported_without_the_id(
 def test_malformed_id_is_refused_without_repeating_it(monkeypatch, capsys):
     # One character short: the likeliest slip, and still nearly the whole id.
     truncated_item_id = ITEM_ID[:-1]
-    monkeypatch.setenv("ITEM_IDS", f"{OTHER_ITEM_ID},{truncated_item_id}")
+    monkeypatch.setenv("DIAGNOSE_ITEM_IDS", f"{OTHER_ITEM_ID},{truncated_item_id}")
 
     with pytest.raises(SystemExit) as exit_request:
         diagnose.main()
@@ -167,12 +167,122 @@ def test_mask_reaches_github_without_waiting_for_more_output(monkeypatch):
     assert pipe.getvalue().decode() == f"::add-mask::{ITEM_ID}\n"
 
 
+def add_configured_account(
+    monkeypatch, requests_mock, index: int, item_id: str, account_id: str
+) -> None:
+    monkeypatch.setenv(f"ACCOUNT_{index}_PLUGGY_ID", account_id)
+    requests_mock.get(
+        f"https://api.pluggy.ai/accounts/{account_id}",
+        json={"id": account_id, "itemId": item_id},
+    )
+
+
+def test_without_a_list_each_configured_connection_is_diagnosed_once(
+    monkeypatch, capsys, requests_mock, healthy_item
+):
+    other_account_id = ACCOUNT_ID.replace("eeee", "aaaa")
+    add_configured_account(monkeypatch, requests_mock, 0, ITEM_ID, ACCOUNT_ID)
+    add_configured_account(monkeypatch, requests_mock, 1, ITEM_ID, other_account_id)
+    monkeypatch.setenv("ACCOUNT_2_PLUGGY_ID", "")
+
+    output = run_diagnose(monkeypatch, capsys, "")
+
+    assert "ACCOUNT_0_PLUGGY_ID: item 0f0f0f0f...abcd" in output
+    assert "ACCOUNT_1_PLUGGY_ID: item 0f0f0f0f...abcd" in output
+    assert output.count("=== Item 0f0f0f0f...abcd ===") == 1
+    assert "Fake Bank" in output
+    for full_id in (ITEM_ID, ACCOUNT_ID, other_account_id):
+        assert full_id not in output
+
+
+def test_item_found_through_an_account_is_masked_before_it_is_used(
+    monkeypatch, capsys, requests_mock, healthy_item
+):
+    add_configured_account(monkeypatch, requests_mock, 0, ITEM_ID, ACCOUNT_ID)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+
+    output = run_diagnose(monkeypatch, capsys, "")
+
+    before_mask, after_mask = output.split(f"::add-mask::{ITEM_ID}\n")
+    assert "0f0f0f0f" not in before_mask
+    assert ITEM_ID not in after_mask
+
+
+def test_lost_account_is_reported_beside_the_connections_still_there(
+    monkeypatch, capsys, requests_mock, pluggy, healthy_item
+):
+    lost_account_id = ACCOUNT_ID.replace("eeee", "aaaa")
+    pluggy.add_deleted_account(lost_account_id)
+    monkeypatch.setenv("ACCOUNT_0_PLUGGY_ID", lost_account_id)
+    add_configured_account(monkeypatch, requests_mock, 1, ITEM_ID, ACCOUNT_ID)
+
+    output = run_diagnose(monkeypatch, capsys, "")
+
+    assert "ACCOUNT_0_PLUGGY_ID: these credentials CANNOT see this account" in output
+    assert "set DIAGNOSE_ITEM_IDS to it" in output
+    assert "Fake Bank" in output
+    assert lost_account_id not in output
+
+
+def test_nothing_to_diagnose_is_red_and_says_how_to_name_an_item(
+    monkeypatch, capsys, pluggy
+):
+    pluggy.add_deleted_account(ACCOUNT_ID)
+    monkeypatch.setenv("ACCOUNT_0_PLUGGY_ID", ACCOUNT_ID)
+
+    with pytest.raises(SystemExit) as exit_request:
+        diagnose.main()
+
+    assert exit_request.value.code == 1
+    assert "repository SECRET" in capsys.readouterr().out
+
+
+def test_unreachable_account_lookup_is_red_without_the_id(
+    monkeypatch, capsys, requests_mock, healthy_item
+):
+    add_configured_account(monkeypatch, requests_mock, 0, ITEM_ID, ACCOUNT_ID)
+    unreachable_account_id = ACCOUNT_ID.replace("eeee", "aaaa")
+    monkeypatch.setenv("ACCOUNT_1_PLUGGY_ID", unreachable_account_id)
+    requests_mock.get(
+        f"https://api.pluggy.ai/accounts/{unreachable_account_id}",
+        exc=requests.ConnectionError(
+            f"Max retries exceeded with url: /accounts/{unreachable_account_id}"
+        ),
+    )
+
+    with pytest.raises(SystemExit) as exit_request:
+        diagnose.main()
+
+    output = capsys.readouterr().out
+    assert exit_request.value.code == 1
+    assert "Fake Bank" in output, "One failure must not hide the others"
+    assert unreachable_account_id not in output
+
+
+def read_workflow_without_comments() -> str:
+    return "\n".join(
+        line
+        for line in WORKFLOW_PATH.read_text().splitlines()
+        if not line.lstrip().startswith("#")
+    )
+
+
 def test_workflow_never_puts_the_ids_where_github_prints_them():
     # GitHub prints each step's `env` and `run` text with expressions already
     # filled in, before any mask can exist. KEV-1513: this is how every run up
     # to October 2026 published the full ids.
-    workflow = WORKFLOW_PATH.read_text()
+    workflow = read_workflow_without_comments()
     expressions = [part.split("}}")[0] for part in workflow.split("${{")[1:]]
 
     assert expressions, "Read no expressions, so this check would prove nothing"
     assert [text for text in expressions if "secrets." not in text] == []
+
+
+def test_workflow_takes_no_input_so_an_id_cannot_be_typed_into_one():
+    # A run with debug logging publishes every dispatch input in clear text, and
+    # no mask reaches that file. With no input declared, GitHub refuses the
+    # dispatch instead.
+    workflow = read_workflow_without_comments()
+
+    assert "workflow_dispatch:" in workflow
+    assert "inputs" not in workflow
