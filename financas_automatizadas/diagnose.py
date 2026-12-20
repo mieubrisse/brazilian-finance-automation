@@ -66,22 +66,31 @@ def main() -> None:
     print("✅ Authentication succeeded -- the client id and secret are valid.")
     print("")
 
+    # An item these credentials cannot see is an answer. Not reaching Pluggy is
+    # no answer at all, so such a run must not go green.
+    was_every_item_answered = True
     for item_id in item_ids:
-        describe_item(item_id, api_key)
+        try:
+            describe_item(item_id, api_key)
+        except requests.RequestException as request_error:
+            print(
+                "❌ Could not reach Pluggy: "
+                f"{abbreviate_ids_in(str(request_error))}"
+            )
+            print("")
+            was_every_item_answered = False
+
+    if not was_every_item_answered:
+        sys.exit(1)
 
 
 def describe_item(item_id: str, api_key: str) -> None:
     print(f"=== Item {abbreviate(item_id)} ===")
 
-    try:
-        item_response = requests.get(
-            url=f"{PLUGGY_URL}items/{item_id}",
-            headers={"accept": "application/json", "X-API-KEY": api_key},
-        )
-    except requests.RequestException as request_error:
-        print(f"❌ Could not reach Pluggy: {abbreviate_ids_in(str(request_error))}")
-        print("")
-        return
+    item_response = requests.get(
+        url=f"{PLUGGY_URL}items/{item_id}",
+        headers={"accept": "application/json", "X-API-KEY": api_key},
+    )
     if not item_response.ok:
         print(
             f"❌ These credentials CANNOT see this item: HTTP "
@@ -103,18 +112,11 @@ def describe_item(item_id: str, api_key: str) -> None:
     print(f"  Products:         {item.get('products')}")
     print(f"  Error:            {abbreviate_ids_in(str(item.get('error')))}")
 
-    try:
-        accounts_response = requests.get(
-            url=f"{PLUGGY_URL}accounts",
-            params={"itemId": item_id},
-            headers={"accept": "application/json", "X-API-KEY": api_key},
-        )
-    except requests.RequestException as request_error:
-        print(
-            f"  ❌ Could not list accounts: {abbreviate_ids_in(str(request_error))}"
-        )
-        print("")
-        return
+    accounts_response = requests.get(
+        url=f"{PLUGGY_URL}accounts",
+        params={"itemId": item_id},
+        headers={"accept": "application/json", "X-API-KEY": api_key},
+    )
     if not accounts_response.ok:
         print(
             f"  ❌ Could not list accounts: HTTP "

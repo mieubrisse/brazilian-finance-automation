@@ -21,6 +21,13 @@ PLUGGY_ID_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# The exception: Pluggy's reference for one failed request. It names no bank
+# connection, and Pluggy support needs it whole to trace the failure.
+NOT_AN_ERROR_REFERENCE = r'(?<!"errorId":")(?<!"errorId": ")'
+ID_IN_TEXT_PATTERN = re.compile(
+    NOT_AN_ERROR_REFERENCE + PLUGGY_ID_PATTERN.pattern, re.IGNORECASE
+)
+
 
 def abbreviate(identifier: str) -> str:
     if len(identifier) <= ID_PREFIX_LENGTH + ID_SUFFIX_LENGTH:
@@ -35,7 +42,9 @@ def abbreviate_ids_in(text: str) -> str:
     For text this code did not compose: a Pluggy response body, or an HTTP
     library error, which quotes the URL it failed on, id included.
     """
-    return PLUGGY_ID_PATTERN.sub(lambda match: abbreviate(match.group()), text)
+    return ID_IN_TEXT_PATTERN.sub(
+        lambda match: abbreviate(match.group()), text
+    )
 
 
 def mask_in_action_log(identifier: str) -> None:

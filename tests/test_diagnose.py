@@ -3,11 +3,14 @@ The diagnose workflow's output, which is published to the world as it prints:
 it must still answer the questions it exists for, and never carry a full id.
 """
 
+import io
+import sys
 from pathlib import Path
 
 import diagnose
 import pytest
 import requests
+from public_log import mask_in_action_log
 
 from tests.fakes import FakePluggy
 
@@ -15,6 +18,7 @@ from tests.fakes import FakePluggy
 # Synthetic, like everything here.
 ITEM_ID = "0f0f0f0f-1111-4222-8333-44445555abcd"
 OTHER_ITEM_ID = "0e0e0e0e-1111-4222-8333-44445555dcba"
+ERROR_REFERENCE = "0c0c0c0c-1111-4222-8333-44445555ffff"
 ACCOUNT_ID = "0d0d0d0d-1111-4222-8333-44445555eeee"
 
 ITEM_URL = f"https://api.pluggy.ai/items/{ITEM_ID}"
@@ -86,13 +90,17 @@ def test_item_that_cannot_be_seen_does_not_hide_the_others(
     requests_mock.get(
         f"https://api.pluggy.ai/items/{OTHER_ITEM_ID}",
         status_code=404,
-        json={"message": f"Item {OTHER_ITEM_ID} not found"},
+        json={
+            "message": f"Item {OTHER_ITEM_ID} not found",
+            "errorId": ERROR_REFERENCE,
+        },
     )
 
     output = run_diagnose(monkeypatch, capsys, f"{OTHER_ITEM_ID}{separator}{ITEM_ID}")
 
     assert "CANNOT see this item: HTTP 404" in output
     assert "Item 0e0e0e0e...dcba not found" in output
+    assert ERROR_REFERENCE in output, "Pluggy support traces a failure by this"
     assert "Fake Bank" in output
     assert OTHER_ITEM_ID not in output
     assert ITEM_ID not in output
@@ -109,8 +117,14 @@ def test_unreachable_pluggy_is_reported_without_the_id(
         ),
     )
 
-    output = run_diagnose(monkeypatch, capsys, ITEM_ID)
+    monkeypatch.setenv("ITEM_IDS", ITEM_ID)
 
+    with pytest.raises(SystemExit) as exit_request:
+        diagnose.main()
+
+    output = capsys.readouterr().out
+    # Red, because nothing was diagnosed.
+    assert exit_request.value.code == 1
     assert "Max retries exceeded" in output
     assert ITEM_ID not in output
 
@@ -139,6 +153,18 @@ def test_ids_are_masked_in_the_action_log_before_anything_else_prints(
 
     assert output.splitlines()[0] == f"::add-mask::{ITEM_ID}"
     assert output.count(ITEM_ID) == 1
+
+
+def test_mask_reaches_github_without_waiting_for_more_output(monkeypatch):
+    # Python buffers a piped stdout but not stderr, so an unflushed mask would
+    # arrive after the traceback it exists to cover.
+    pipe = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(pipe))
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+
+    mask_in_action_log(ITEM_ID)
+
+    assert pipe.getvalue().decode() == f"::add-mask::{ITEM_ID}\n"
 
 
 def test_workflow_never_puts_the_ids_where_github_prints_them():
