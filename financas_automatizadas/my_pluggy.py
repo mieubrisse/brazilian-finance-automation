@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta, timezone
 import requests
 from decouple import config
 
+from public_log import abbreviate, abbreviate_ids_in
 from schemas import ConnectionHealth, ConnectionProblem, ProblemSeverity, Transaction
 
 PLUGGY_URL = "https://api.pluggy.ai/"
@@ -355,7 +356,7 @@ def _find_reported_error_problems(item: dict) -> list[ConnectionProblem]:
             severity=ProblemSeverity.BROKEN,
             description=(
                 f"Pluggy reports an error on this bank connection: "
-                f"'{reported_error}'. Connection status is "
+                f"'{abbreviate_ids_in(str(reported_error))}'. Connection status is "
                 f"'{item.get('status')}' and execution status is "
                 f"'{item.get('executionStatus')}'."
             ),
@@ -446,14 +447,26 @@ def _fetch_account(account_id: str, api_key: str) -> dict:
 
 
 def _fetch_item(item_id: str, api_key: str) -> dict:
-    response = requests.get(
-        url=f"{PLUGGY_URL}items/{item_id}",
-        headers={
-            "accept": "application/json",
-            "X-API-KEY": api_key,
-        },
-    )
-    return _get_json_or_raise(response, f"fetching bank connection '{item_id}'")
+    # These errors end up in a world-readable Action log. Unlike the configured
+    # account ids, an item id is not a repository secret, so GitHub would not
+    # mask it.
+    description = f"fetching bank connection '{abbreviate(item_id)}'"
+    try:
+        response = requests.get(
+            url=f"{PLUGGY_URL}items/{item_id}",
+            headers={
+                "accept": "application/json",
+                "X-API-KEY": api_key,
+            },
+        )
+    except requests.RequestException as request_error:
+        # `from None`, because the original quotes the URL, id included, and a
+        # traceback prints a chained error in full.
+        raise RuntimeError(
+            f"Could not reach Pluggy when {description}: "
+            f"{abbreviate_ids_in(str(request_error))}"
+        ) from None
+    return _get_json_or_raise(response, description)
 
 
 def _find_latest_daily_cron_fire_time(
@@ -503,6 +516,6 @@ def _get_json_or_raise(response: requests.Response, description: str) -> dict:
     if not response.ok:
         raise RuntimeError(
             f"Pluggy returned HTTP {response.status_code} when {description}. "
-            f"Response body: '{response.text}'"
+            f"Response body: '{abbreviate_ids_in(response.text)}'"
         )
     return response.json()

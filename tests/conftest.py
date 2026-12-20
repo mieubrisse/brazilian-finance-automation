@@ -34,8 +34,10 @@ PIPELINE_SETTING_NAMES = (
     "PLUGGY_CLIENT_SECRET",
     "LOOKBACK_DAYS",
     "SCHEDULED_CRON",
+    "ITEM_IDS",
     # Set by GitHub on every Actions run, including this suite's own CI.
     "GITHUB_RUN_ATTEMPT",
+    "GITHUB_ACTIONS",
 )
 
 
