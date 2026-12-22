@@ -10,7 +10,8 @@ accounts, each of which names the item it belongs to, or a list read off the
 dashboard and handed in, for an item no configured account leads to.
 
 Item and account ids are printed abbreviated, and account balances not at all:
-this runs in a public repository and its logs are world-readable.
+this runs in a public repository and its logs are world-readable. An answer that
+could quote a balance is therefore never printed, not even when it is an error.
 """
 
 import re
@@ -19,11 +20,12 @@ import sys
 import requests
 from decouple import config
 
-from my_pluggy import PLUGGY_URL, get_api_key
+from my_pluggy import PLUGGY_URL, describe_without_quoting, get_api_key
 from public_log import (
     PLUGGY_ID_PATTERN,
     abbreviate,
     abbreviate_ids_in,
+    describe_error,
     mask_in_action_log,
 )
 
@@ -36,6 +38,9 @@ HOW_TO_GIVE_ITEM_IDS = (
     "repository SECRET for the workflow, never as a dispatch input or a "
     "variable, because this repository's run logs are public and show both."
 )
+
+# Completes "Could not ..." for an answer that never arrived or arrived corrupt.
+READ_ANSWER = "get a readable answer"
 
 
 def main() -> None:
@@ -69,11 +74,8 @@ def main() -> None:
     for item_id in item_ids:
         try:
             describe_item(item_id, api_key)
-        except requests.RequestException as request_error:
-            print(
-                "❌ No answer from Pluggy: "
-                f"{abbreviate_ids_in(str(request_error))}"
-            )
+        except (RuntimeError, requests.RequestException) as error:
+            print(f"❌ No answer from Pluggy: {describe_error(error, READ_ANSWER)}")
             print("")
             was_everything_answered = False
 
@@ -125,10 +127,10 @@ def find_items_of_configured_accounts(api_key: str) -> tuple[list[str], bool]:
         try:
             response = get_answer(f"accounts/{account_id}", api_key)
             item_id = response.json().get("itemId") if response.ok else None
-        except requests.RequestException as request_error:
+        except (RuntimeError, requests.RequestException) as error:
             print(
                 f"  ❌ {envvar}: no answer from Pluggy: "
-                f"{abbreviate_ids_in(str(request_error))}"
+                f"{describe_error(error, READ_ANSWER)}"
             )
             was_every_account_answered = False
             continue
@@ -136,7 +138,7 @@ def find_items_of_configured_accounts(api_key: str) -> tuple[list[str], bool]:
         if not response.ok:
             print(
                 f"  ❌ {envvar}: these credentials CANNOT see this account: HTTP "
-                f"{response.status_code} -- {abbreviate_ids_in(response.text)}"
+                f"{response.status_code}. {describe_without_quoting(response)}"
             )
             is_any_account_lost = True
             continue
@@ -188,7 +190,9 @@ def get_answer(
         and response.status_code != requests.codes.too_many_requests
     )
     if not is_verdict:
-        raise requests.HTTPError(f"HTTP {response.status_code} -- {response.text}")
+        raise RuntimeError(
+            f"HTTP {response.status_code}. {describe_without_quoting(response)}"
+        )
     return response
 
 
@@ -221,8 +225,8 @@ def describe_item(item_id: str, api_key: str) -> None:
     if not accounts_response.ok:
         print(
             f"  ❌ Could not list accounts: HTTP "
-            f"{accounts_response.status_code} -- "
-            f"{abbreviate_ids_in(accounts_response.text)}"
+            f"{accounts_response.status_code}. "
+            f"{describe_without_quoting(accounts_response)}"
         )
         print("")
         return
