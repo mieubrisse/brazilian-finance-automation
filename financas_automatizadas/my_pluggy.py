@@ -449,16 +449,25 @@ def _fetch_account(account_id: str, api_key: str) -> dict:
     )
 
     # Worth calling out specifically, because asking for TRANSACTIONS belonging
-    # to an account ID that no longer exists returns an empty list and HTTP 200,
-    # which is how this failure stayed invisible for months.
+    # to an account ID Pluggy cannot resolve returns an empty list and HTTP 200,
+    # which is how this failure stayed invisible for months. A 404 does not say
+    # why the ID stopped resolving: the connection may be gone, or Pluggy may be
+    # at fault, as in September 2026, when the same IDs worked again once Pluggy
+    # fixed its bug.
     if response.status_code == requests.codes.not_found:
         raise RuntimeError(
-            "Pluggy has no account with the configured ID. The bank connection "
-            "behind it was deleted or recreated, and recreating a connection "
-            "mints brand new account IDs. Reconnect the bank at "
+            "Pluggy cannot find the account with the configured ID (HTTP 404). "
+            "This has two known causes: a fault at Pluggy, or a bank connection "
+            "that was deleted or recreated. Rule out a fault at Pluggy BEFORE "
+            "reconnecting the bank: after one, the same ID works again once "
+            "Pluggy fixes it, while reconnecting mints brand new account IDs "
+            "and voids import_id duplicate protection (see CLAUDE.md). If "
+            "nobody deleted or reconnected the bank, ask Pluggy support first. "
+            "If the connection really is gone, reconnect the bank at "
             "https://dashboard.pluggy.ai AND THEN update the matching "
             "ACCOUNT_<n>_PLUGGY_ID repository secret -- reconnecting on its own "
-            "will NOT fix this."
+            "will NOT fix this. If it was already reconnected, only the secret "
+            "needs updating."
         )
 
     return _get_json_or_raise(response, f"fetching account '{account_id}'")

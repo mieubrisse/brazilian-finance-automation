@@ -251,12 +251,26 @@ def test_meu_pluggy_authorization_expiry_fires_on_schedule(
 
 
 def test_account_id_that_no_longer_resolves_fails_loudly(pluggy):
-    # The failure behind the ten-week outage: transactions for a dead account
-    # id come back as an empty list with HTTP 200, so only this lookup catches it.
+    # The failure behind the ten-week outage: transactions for an account id
+    # Pluggy cannot resolve come back as an empty list with HTTP 200, so only
+    # this lookup catches it.
     pluggy.add_deleted_account(ACCOUNT_ID)
 
     with pytest.raises(RuntimeError, match="ACCOUNT_<n>_PLUGGY_ID"):
         check_health()
+
+
+def test_unresolved_account_id_blames_pluggy_before_advising_a_reconnect(pluggy):
+    # KEV-1912: a fault at Pluggy gives the same 404, and reconnecting during
+    # one voids duplicate protection for nothing.
+    pluggy.add_deleted_account(ACCOUNT_ID)
+
+    with pytest.raises(RuntimeError) as failure:
+        check_health()
+
+    message = str(failure.value)
+    assert "Rule out a fault at Pluggy BEFORE reconnecting" in message
+    assert message.index("fault at Pluggy") < message.index("reconnect the bank at")
 
 
 def test_connection_lookup_failure_fails_loudly(pluggy, requests_mock):
