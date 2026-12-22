@@ -1,78 +1,59 @@
 """
-Throwaway read-only probe for KEV-1942, never merged. Asks whether Pluggy's
-transactions carry a time of day, and in which time zone. Prints counts only.
+Throwaway read-only probe for KEV-1942, never merged. For the transactions
+Pluggy times at 00-03Z: is that a real evening time, or a placeholder? Some
+descriptions name the day themselves (DD/MM), which settles it. Counts only.
 """
 
+import re
 import sys
 from collections import Counter
 from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import requests
 from decouple import config
 
 from my_pluggy import PLUGGY_URL, get_api_key
 
-
-def moment_of(raw: str) -> datetime:
-    return datetime.fromisoformat(raw.replace("Z", "+00:00"))
-
-
-def describe_gap(gap: timedelta) -> str:
-    hours = gap.total_seconds() / 3600
-    if hours < 0:
-        return "negative"
-    if hours < 3:
-        return "under 3h (impossible if local time were labelled UTC)"
-    return "3h or more"
+STATED_DAY = re.compile(r"\b(\d{2})/(\d{2})\b")
+INTEREST = re.compile(r"rend", re.I)
 
 
 def main():
     key = get_api_key(config("PLUGGY_CLIENT_ID"), config("PLUGGY_CLIENT_SECRET"))
     headers = {"accept": "application/json", "X-API-KEY": key}
-    by_account = []
     for index in range(3):
-        account_id = config(f"ACCOUNT_{index}_PLUGGY_ID")
-        found, page, pages = [], 1, 1
-        while page <= pages:
-            answer = requests.get(
-                f"{PLUGGY_URL}transactions",
-                headers=headers,
-                params={
-                    "accountId": account_id,
-                    "from": str(date.today() - timedelta(days=364)),
-                    "to": str(date.today()),
-                    "page": page,
-                    "pageSize": 500,
-                },
-            ).json()
-            found += answer["results"]
-            pages = answer.get("totalPages", 1)
-            page += 1
-        by_account.append(found)
-        gaps = Counter(
-            describe_gap(moment_of(t["createdAt"]) - moment_of(t["date"]))
-            for t in found
-            if t.get("createdAt")
-        )
-        print(f"=== account {index}: {len(found)} transactions, stored after:")
-        for name, count in sorted(gaps.items()):
+        found = requests.get(
+            f"{PLUGGY_URL}transactions",
+            headers=headers,
+            params={
+                "accountId": config(f"ACCOUNT_{index}_PLUGGY_ID"),
+                "from": str(date.today() - timedelta(days=364)),
+                "to": str(date.today()),
+                "pageSize": 500,
+            },
+        ).json()["results"]
+        evening, stated, times = [], Counter(), Counter()
+        for t in found:
+            moment = datetime.fromisoformat(t["date"].replace("Z", "+00:00"))
+            if moment.hour >= 3:
+                continue
+            evening.append(t)
+            times[moment.time()] += 1
+            text = f"{t.get('description')} {t.get('descriptionRaw')}"
+            days = {(int(m), int(d)) for d, m in STATED_DAY.findall(text)}
+            if not days:
+                stated["names no day"] += 1
+                continue
+            local = moment.astimezone(ZoneInfo("America/Sao_Paulo"))
+            is_local = (local.month, local.day) in days
+            is_utc = (moment.month, moment.day) in days
+            stated[f"names Sao Paulo day={is_local}, UTC day={is_utc}"] += 1
+        print(f"=== account {index}: {len(evening)} at 00-03Z")
+        print("  distinct times:", len(times), "| most repeated:", max(times.values(), default=0))
+        print("  interest-like:", sum(bool(INTEREST.search(t["description"])) for t in evening))
+        for name, count in sorted(stated.items()):
             print(f"  {name}: {count}")
-
-    # The same transfer seen from both banks: how far apart do they date it?
-    apart = Counter()
-    for one in by_account[0]:
-        for other in by_account[2]:
-            minutes = (
-                moment_of(one["date"]) - moment_of(other["date"])
-            ).total_seconds() / 60
-            is_opposite = one["type"] != other["type"]
-            if (
-                is_opposite
-                and abs(one["amount"]) == abs(other["amount"])
-                and abs(minutes) <= 240
-            ):
-                apart[round(minutes / 60)] += 1
-    print("transfers between the banks, hours apart: count", dict(apart))
 
 
 try:
