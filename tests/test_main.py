@@ -90,6 +90,22 @@ def test_healthy_connection_syncs_and_exits_zero(
     assert ynab_create_transaction.call_count == 1
 
 
+@pytest.mark.parametrize(
+    ("lookback_days", "is_backfill_note_expected"), [("", False), ("14", True)]
+)
+def test_only_a_wider_window_prints_the_backfill_note(
+    monkeypatch, capsys, lookback_days, is_backfill_note_expected
+):
+    monkeypatch.setenv("LOOKBACK_DAYS", lookback_days)
+
+    main.announce_window()
+
+    output = capsys.readouterr().out
+    assert ("BACKFILL" in output) == is_backfill_note_expected
+    # KEV-153: the note used to say a wide window spends a scarce bank request.
+    assert ("spends no Open Finance allowance" in output) == is_backfill_note_expected
+
+
 def test_stale_connection_fails_the_run(
     monkeypatch, capsys, pluggy, ynab_create_transaction
 ):

@@ -8,49 +8,43 @@ from schemas import ConnectionHealth, ConnectionProblem, ProblemSeverity, Transa
 
 PLUGGY_URL = "https://api.pluggy.ai/"
 
-# Open Finance prices transaction requests by how far back they reach, and the
-# cliff is brutal: a window reaching 1-6 days back is "recent" and allows 240
-# requests a month, while anything reaching 7-365 days back is "non-recent" and
-# allows FOUR A MONTH, per product per institution. Blowing that budget does not
-# merely fail the request -- the product drops to PARTIAL_SUCCESS and stops
-# syncing until the next calendar month.
-#   https://docs.pluggy.ai/docs/rate-limits-of
+# This sync only reads what Pluggy has already stored. Open Finance does limit
+# how often transactions can be fetched, but the limit is on Pluggy fetching
+# from the bank, not on us reading Pluggy, so no window set here can use it up.
+# See "Backfilling a gap" in CLAUDE.md.
 #
-# So the daily sync stays inside the recent window, and reaching further back is
-# a deliberate, rationed act. See LOOKBACK_DAYS below.
-RECENT_WINDOW_MAX_DAYS = 6
-DEFAULT_LOOKBACK_DAYS = RECENT_WINDOW_MAX_DAYS
+# Pluggy can store a day more than 6 days after its date, and the daily run then
+# never sees it. Widening this is tracked in Linear KEV-1805.
+DEFAULT_LOOKBACK_DAYS = 6
 
-# Pluggy's maximum, and its default. Worth using in full: it means one request
-# covers a wide backfill window instead of many paged requests, and with
-# non-recent requests rationed to four a month, request count is the scarce
-# resource -- not bandwidth.
+# Pluggy's maximum, and its default. `get_transactions` reads one page only, so
+# this is also the most transactions one window can hold.
 TRANSACTION_PAGE_SIZE = 500
 
 # A connection that has not refreshed in this long has stopped feeding us data.
 # Staleness is measured up to the run's SCHEDULED time, not to when GitHub got
 # round to starting it -- see `get_staleness_reference_time`.
 #
-# Two days rather than three, because detection latency eats the only cheap
-# recovery there is: a gap can be backfilled for free inside the 6-day recent
-# window, and past it a backfill spends one of just four non-recent requests a
-# month. Nubank's October outage spent three of those six days on detection
-# alone -- it froze on the 12th, and the runs of the 13th (1.2 days stale) and
-# the 14th (2.2 days) both passed before the 15th caught it at 3.2 days (the
-# alarm printed whole days then, so that run's log says 3). Two buys one of those
-# days back: the run of the 14th would have failed.
+# Two days means: alarm on the second missed daily collection, not the first.
 #
-# Two rather than one, because a false alarm here is worse than a late one, as
-# the history below records. A healthy connection refreshes daily, leaving
-# Nubank about 5 hours stale at the 06:00Z scheduled time and Itau 8-10, so one
-# skipped collection puts Itau at up to 1.4 days -- at least 14 hours short of
-# tripping this. GitHub's late starts no longer eat into that margin: they run
-# 7-35 minutes as a rule and reached 2h01m, 3h12m and 3h16m in the 100 runs of
-# Aug-Nov 2026, but staleness is measured up to the scheduled time, so a late
-# start changes nothing. (The run of 2026-10-15 shows a 16:13Z start in
-# `gh run list`; that was a manual re-run, attempt 2 -- the scheduled attempt
-# started on time.) One day would leave no margin for a single skipped
-# collection at all.
+# Not on the first, because healthy connections miss one now and then, and a
+# false alarm here is worse than a late one, as the history below records. At
+# the 06:00Z scheduled time Nubank is normally 5-7 hours stale and Itau 8-10. In
+# the 59 scheduled runs from 2026-10-24 to 2026-12-21, one missed collection
+# took Nubank to 30.9 hours (10-26) and both banks past 29, Itau to 32.2
+# (11-29). Each time the next run was healthy again, so a limit of 26-30 hours
+# would have cried wolf twice.
+#
+# Nor would a limit in between help. Each miss adds 24 hours, so a second one
+# puts either bank past 52, and anything from about 35 to 52 hours trips on the
+# very same run as 48.
+#
+# Not on the third, because of what a late alarm costs. Pluggy support says its
+# routine collection reaches back only about 7 days (2026-10-23), so days a
+# connection stays frozen for longer than that may be recoverable only by asking
+# Pluggy. At a limit of three days, Nubank's October outage froze on the 12th
+# and was caught on the 15th; at two, the run of the 14th would have failed,
+# leaving more than four of those seven days to act in.
 #
 # History, because this was disabled once and the reversal matters: Kevin's read
 # was that `lastUpdatedAt` tracks manual edits to the item rather than data
@@ -113,10 +107,11 @@ def get_lookback_days() -> int:
     """
     How many days back to ask for, default `DEFAULT_LOOKBACK_DAYS`.
 
-    Override with the LOOKBACK_DAYS environment variable to backfill a gap. Any
-    value above `RECENT_WINDOW_MAX_DAYS` spends one of the four non-recent Open
-    Finance requests allowed per product per month, so raise it deliberately and
-    in one pass rather than repeatedly.
+    Override with the LOOKBACK_DAYS environment variable to backfill a gap. A
+    wide window spends no Open Finance allowance and can be repeated, because
+    this only reads what Pluggy has already stored. What makes one risky is a
+    reconnected bank, which voids YNAB's duplicate protection: see "Duplicates,
+    and when protection disappears" in CLAUDE.md.
     """
     # Read as a string and check for emptiness before casting. A GitHub Actions
     # workflow with an optional input sets the variable to "" on a scheduled run
@@ -207,9 +202,10 @@ def get_transactions(account_id: str, api_key: str) -> list[Transaction]:
             f"Pluggy has {total_pages} pages of transactions in this window, but "
             f"this sync only reads the first {TRANSACTION_PAGE_SIZE}. Some "
             "transactions would be missed, so the run is being failed instead of "
-            "silently under-reporting. Narrow the window rather than paging: "
-            "reaching past the recent window is rationed to four requests a "
-            "month per product."
+            "silently under-reporting. To read them all, teach "
+            "get_transactions to fetch every page; that spends no Open Finance "
+            "allowance. A smaller LOOKBACK_DAYS lets the run pass, but leaves "
+            "out everything older than it."
         )
 
     return normalize_transactions(data["results"])

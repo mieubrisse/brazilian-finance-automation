@@ -107,8 +107,9 @@ def test_staleness_alarm_just_past_the_limit_reads_as_past_it(pluggy):
 
 
 def test_connection_just_past_two_days_is_broken(pluggy):
-    # The 2-day threshold was chosen deliberately (KEV-75): every day of
-    # detection latency eats the free-backfill runway. Loosening it should fail.
+    # The 2-day threshold was chosen deliberately (KEV-75): Pluggy's routine
+    # collection reaches back only about a week, so every day of detection
+    # latency eats into what it can still pick up. Loosening it should fail.
     pluggy.add_account(
         ACCOUNT_ID,
         last_updated_at=ago(NOW, days=2, hours=1),

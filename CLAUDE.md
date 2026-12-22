@@ -155,41 +155,12 @@ those Items and not the configured ones, so delete it afterwards:
 gh secret delete DIAGNOSE_ITEM_IDS -R mieubrisse/brazilian-finance-automation
 ```
 
-Backfilling, and the rate limit that governs it
------------------------------------------------
+Backfilling a gap
+-----------------
 
 The sync only ever asks for a short trailing window. Anything that fell outside
 that window while the pipeline was broken **will never arrive on its own**.
 Fixing the pipeline fixes the future, not the gap.
-
-**Read this before widening the window. Getting it wrong takes the sync down for
-the rest of the calendar month.**
-
-Open Finance prices transaction requests by how far back they reach, and the
-cliff is severe ([rate limits](https://docs.pluggy.ai/docs/rate-limits-of)):
-
-| Window reaches back | Classed as | Allowance |
-|---|---|---|
-| 1–6 days | recent | **240** requests/month |
-| 7–365 days | non-recent | **4** requests/month |
-
-The allowance is per product, per institution, per calendar month. Exceeding it
-does not merely fail the request: the product drops to `PARTIAL_SUCCESS` with
-"Open Finance monthly rate limit reached", and **that bank stops syncing until
-the next calendar month**.
-
-Two consequences shape how a backfill must be done:
-
-1. **Make one wide request, not many narrow ones.** Chunking a ten-week gap into
-   weekly requests would burn the entire monthly allowance several times over.
-   `TRANSACTION_PAGE_SIZE` is set to Pluggy's maximum of 500 precisely so a
-   single request covers a wide window. Request *count* is the scarce resource
-   here, not response size.
-2. **There is no free dry run.** Previewing costs the same rationed request as
-   doing it, so rehearsing is not cheaper than acting. What makes a single live
-   pass safe instead is `import_id`: YNAB rejects anything already imported with
-   a 409, so an over-wide window is harmless as long as the Pluggy connection has
-   not been remade (see the duplicates section).
 
 To backfill, dispatch the normal sync with a wider lookback:
 
@@ -200,15 +171,45 @@ gh workflow run sync-to-ynab.yml \
   -f lookback_days=<days>
 ```
 
-The run announces the window it is about to request and prints a loud warning
-when it reaches past the recent boundary, so the log records that a rationed
-request was spent. Scheduled runs leave the input blank and fall back to the
-6-day default.
+A blank input means the 6-day default, which is what scheduled runs use.
 
-Pick the number of days to land just after the last transaction already in the
-budget. Do not pad it generously "to be safe" — padding buys nothing (`import_id`
-already covers overlap) and reaching further back cannot be undone once the
-request is spent.
+**A wide window spends no Open Finance allowance and may be repeated.** The sync
+never creates or updates an Item. It only reads what Pluggy has already stored:
+one `POST /auth`, and otherwise `GET`s. Pluggy support confirmed this on
+2026-10-23: "Consultar GET /transactions na nossa API retorna o que já está
+armazenado e não consome essa cota."
+
+Open Finance does ration fetching, but what it rations is Pluggy fetching from
+the bank ([rate limits](https://docs.pluggy.ai/docs/rate-limits-of)). Per CPF,
+institution and product, Pluggy may fetch transactions 240 times a month
+reaching 1–6 days back, and 4 times a month reaching 7–365 days back.
+Past that the Item shows `PARTIAL_SUCCESS` and the product gets nothing new
+until the 1st of the next month. The one client call that page counts against a
+limit is the real-time balance, `GET /accounts/{id}/balance`, and nothing here
+calls it.
+
+**That limit is why a gap can outlive the pipeline's repair.** Pluggy support
+said in the same message that their routine collection reaches back only about
+7 days. Days a connection stayed frozen for longer than that may not be in
+Pluggy's store, and no window finds them. Recovering those days is Pluggy's to
+do, on request; run the wide window after they have done it.
+
+How wide to make the window depends on whether a bank was reconnected since the
+gap began:
+
+- **Never reconnected:** wide enough to cover the gap comfortably. `import_id`
+  makes the overlap harmless.
+- **Reconnected:** start after the last transaction already in the budget.
+  Anything older that the budget already holds is duplicated, as the next
+  section explains.
+
+Two things do bound a wide window. `get_transactions` reads one page of 500
+transactions per account, and fails that account's sync if the window holds
+more. And the sync makes one YNAB request per transaction, repeats included,
+while YNAB allows an access token 200 requests in any hour
+([YNAB API](https://api.ynab.com/), "Rate Limiting"). A window holding more
+than that across all accounts fails partway with HTTP 429, and repeating the
+run does not finish it, because every run re-sends the window from its start.
 
 Duplicates, and when protection disappears
 ------------------------------------------
