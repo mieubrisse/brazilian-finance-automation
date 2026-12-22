@@ -574,21 +574,24 @@ def _get_json_or_raise(
     if can_quote_answer:
         answer = f"Response body: '{abbreviate_ids_in(response.text)}'"
     else:
-        answer = (
-            f"{_describe_error_reference(response)}. Its full answer is left out "
-            "because this log is public."
-        )
+        answer = describe_without_quoting(response)
     raise RuntimeError(
         f"Pluggy returned HTTP {response.status_code} when {description}. {answer}"
     )
 
 
-def _describe_error_reference(response: requests.Response) -> str:
-    """Pluggy's reference for a failed request, which its support traces it by."""
+def describe_without_quoting(response: requests.Response) -> str:
+    """
+    What to print of a failed answer that can quote a balance: only Pluggy's
+    reference for the failure, which its support traces it by.
+    """
     try:
         error_id = str(response.json()["errorId"])
     except (ValueError, KeyError, TypeError):
         error_id = ""
-    if not PLUGGY_ID_PATTERN.fullmatch(error_id):
-        return "It gave no error reference"
-    return f"Its error reference is '{error_id}'"
+
+    if PLUGGY_ID_PATTERN.fullmatch(error_id):
+        reference = f"Its error reference is '{error_id}'"
+    else:
+        reference = "It gave no error reference"
+    return f"{reference}. Its full answer is left out because this log is public."
