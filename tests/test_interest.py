@@ -215,6 +215,13 @@ def test_the_largest_plausible_difference_is_entered(
         ),
         # Money held on the month's last night did, though it left on the 1st.
         ([build_ynab_transaction(-4_040_000, date="2027-01-01")], True),
+        (
+            [
+                build_ynab_transaction(4_040_000, date="2026-12-31"),
+                build_ynab_transaction(-4_040_000, date="2027-01-01"),
+            ],
+            True,
+        ),
     ],
 )
 def test_interest_is_judged_by_the_highest_balance_held(
@@ -403,6 +410,41 @@ def test_a_pluggy_error_answer_is_not_quoted(
     assert error_reference in output
     assert "7654" not in output
     assert ynab_create.call_count == 0
+
+
+@pytest.mark.parametrize(
+    "failing_url", [YNAB_ACCOUNT_URL, f"{YNAB_ACCOUNT_URL}/transactions"]
+)
+def test_a_ynab_error_answer_is_not_quoted(
+    requests_mock, capsys, ynab_create, monkeypatch, failing_url
+):
+    register_get = requests_mock.get
+
+    def register_with_a_failure(url, **answer):
+        if url == failing_url:
+            answer = {"status_code": 500, "json": {"error": {"detail": "7654.32"}}}
+        return register_get(url, **answer)
+
+    monkeypatch.setattr(requests_mock, "get", register_with_a_failure)
+
+    exit_code, output = run_sync(requests_mock, capsys)
+
+    assert exit_code == 1
+    assert "YNAB returned HTTP 500" in output
+    assert "7654" not in output
+    assert ynab_create.call_count == 0
+
+
+def test_the_whole_month_is_read_from_ynab(requests_mock, capsys, ynab_create):
+    # The highest balance is worked out backwards, so a missing day skews it.
+    run_sync(requests_mock, capsys)
+
+    [listing] = [
+        request
+        for request in requests_mock.request_history
+        if request.url.startswith(f"{YNAB_ACCOUNT_URL}/transactions")
+    ]
+    assert listing.qs["since_date"] == ["2026-12-01"]
 
 
 def test_an_unexpected_error_is_named_but_not_quoted(

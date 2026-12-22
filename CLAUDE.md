@@ -240,7 +240,11 @@ balance as one transaction dated the month's last day, with the import id
   balance the month held. Look for a transaction that is missing, duplicated,
   changed or uncleared in YNAB before raising the limit.
 - **That failure stops by itself after about five days, fixed or not.** The
-  month is then left out, and the next month's comparison covers both.
+  month is then left out, and the next month's comparison covers both. It may be
+  refused in turn, since two months' interest is held to one month's limit.
+- **The limit is a coarse check.** Transactions carry UTC dates, so a large
+  movement after 21:00 in São Paulo counts as held overnight and can raise that
+  month's limit (Linear KEV-1942).
 - **A small deposit that never reached YNAB is taken for interest**, since only
   the size tells them apart. Compare an odd-looking entry with the statement.
 - **Never print the amounts**, in a log line, an error or a fixture: this

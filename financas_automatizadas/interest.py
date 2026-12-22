@@ -145,6 +145,10 @@ def _find_highest_balance(
     everything since the month began. Only overnight balances of the month itself
     count, because nothing else can have earned its interest: neither money that
     came and went within a day nor a deposit made after the month closed.
+
+    The days are only as good as the dates in YNAB, which are Pluggy's UTC ones. A
+    movement after 21:00 in São Paulo counts on the next day, so a large one can
+    make this too high. Fixing those dates is tracked in Linear KEV-1942.
     """
     change_by_day = defaultdict(int)
     for transaction in transactions:
