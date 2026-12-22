@@ -190,9 +190,12 @@ calls it.
 
 **That limit is why a gap can outlive the pipeline's repair.** Pluggy support
 said in the same message that their routine collection reaches back only about
-7 days. Days a connection stayed frozen for longer than that may not be in
-Pluggy's store, and no window finds them. Recovering those days is Pluggy's to
-do, on request; run the wide window after they have done it.
+7 days, while the rate-limit page says the 7–365-day fetch runs at "Item
+creation and every 7 days". Which holds in practice has not been observed. So
+days a connection stayed frozen for longer than a week may not be in Pluggy's
+store yet, and no window finds a day that is not there. Such a day may still
+turn up within about a week; ask Pluggy for any that does not, and run the wide
+window once it is in.
 
 How wide to make the window depends on whether a bank was reconnected since the
 gap began:

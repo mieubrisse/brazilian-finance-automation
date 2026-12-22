@@ -31,7 +31,7 @@ TRANSACTION_PAGE_SIZE = 500
 # false alarm here is worse than a late one, as the history below records. At
 # the 06:00Z scheduled time Nubank is normally 5-7 hours stale and Itau 8-10. In
 # the 59 scheduled runs from 2026-10-24 to 2026-12-21, one missed collection
-# took Nubank to 30.9 hours (10-26) and both banks past 29, Itau to 32.2
+# took Nubank to 30.7 hours (10-26) and both banks past 29, Itau to 32.2
 # (11-29). Each time the next run was healthy again, so a limit of 26-30 hours
 # would have cried wolf twice.
 #
@@ -42,9 +42,10 @@ TRANSACTION_PAGE_SIZE = 500
 # Not on the third, because of what a late alarm costs. Pluggy support says its
 # routine collection reaches back only about 7 days (2026-10-23), so days a
 # connection stays frozen for longer than that may be recoverable only by asking
-# Pluggy. At a limit of three days, Nubank's October outage froze on the 12th
-# and was caught on the 15th; at two, the run of the 14th would have failed,
-# leaving more than four of those seven days to act in.
+# Pluggy ("Backfilling a gap" in CLAUDE.md has the detail). At a limit of three
+# days, Nubank's October outage froze on the 12th and was caught on the 15th; at
+# two, the run of the 14th would have failed, leaving more than four of those
+# seven days to act in.
 #
 # History, because this was disabled once and the reversal matters: Kevin's read
 # was that `lastUpdatedAt` tracks manual edits to the item rather than data
