@@ -1,5 +1,6 @@
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 import requests
 from decouple import config
@@ -8,6 +9,9 @@ from public_log import PLUGGY_ID_PATTERN, abbreviate, abbreviate_ids_in
 from schemas import ConnectionHealth, ConnectionProblem, ProblemSeverity, Transaction
 
 PLUGGY_URL = "https://api.pluggy.ai/"
+
+# The clock the banks' days and months run on. Pluggy's own times are UTC.
+BANK_TIME_ZONE = ZoneInfo("America/Sao_Paulo")
 
 # This sync only reads what Pluggy has already stored. Open Finance does limit
 # how often transactions can be fetched, but the limit is on Pluggy fetching
@@ -303,6 +307,19 @@ def convert_to_milliunits(amount: float) -> int:
     return round(Decimal(str(amount)) * MILLIUNITS_PER_CURRENCY_UNIT)
 
 
+def _find_bank_date(raw_timestamp: str) -> date:
+    """
+    The day a transaction happened on in São Paulo, which from 21:00 on is not
+    the day its UTC time falls on.
+    """
+    moment = datetime.fromisoformat(raw_timestamp.replace("Z", "+00:00"))
+    if moment.time() == time.min:
+        # Midnight UTC is how Pluggy sends a day with no time. It is the day
+        # itself, so converting it would move it to the day before.
+        return moment.date()
+    return moment.astimezone(BANK_TIME_ZONE).date()
+
+
 def normalize_transaction(transaction: dict) -> Transaction:
     description = transaction["description"].strip()
     description_parts = description.split("|")
@@ -320,9 +337,7 @@ def normalize_transaction(transaction: dict) -> Transaction:
         external_id=transaction["id"],
         amount=convert_to_milliunits(transaction["amount"]),
         description=transaction["description"].strip(),
-        date=datetime.fromisoformat(
-            transaction["date"].replace("Z", "+00:00")
-        ).date(),
+        date=_find_bank_date(transaction["date"]),
         kind=transaction["type"],
         payee=payee,
     )
