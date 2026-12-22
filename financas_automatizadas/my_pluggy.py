@@ -216,6 +216,24 @@ def get_transactions(account_id: str, api_key: str) -> list[Transaction]:
     return normalize_transactions(data["results"])
 
 
+def get_account_balance(account_id: str, api_key: str) -> int:
+    """
+    The account's balance in milliunits, as of the connection's last sync.
+
+    This is the balance Pluggy already stored, not the real-time one at
+    `accounts/{id}/balance`, which counts against an Open Finance limit.
+    """
+    account = _fetch_account(account_id, api_key)
+    try:
+        return convert_to_milliunits(account["balance"])
+    except Exception as error:
+        # The usual error text would quote the balance to a public log.
+        raise RuntimeError(
+            "Could not read the account's balance from Pluggy "
+            f"({type(error).__name__}). It is left out because this log is public."
+        ) from None
+
+
 def check_connection_health(
     account_id: str,
     api_key: str,
