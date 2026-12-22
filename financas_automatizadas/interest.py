@@ -18,14 +18,10 @@ difference or an interest amount, not even in an error.
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from itertools import accumulate
-from zoneinfo import ZoneInfo
 
 import ynab
-from my_pluggy import get_account_balance
+from my_pluggy import BANK_TIME_ZONE, get_account_balance
 from schemas import Transaction, TransactionKind
-
-# The bank's months close on its own clock, not on the runner's UTC one.
-BANK_TIME_ZONE = ZoneInfo("America/Sao_Paulo")
 
 # How far into a month the previous one is still entered. More than one day, so
 # that a missed collection or a failed run gets another try. Not the whole
@@ -145,10 +141,6 @@ def _find_highest_balance(
     everything since the month began. Only overnight balances of the month itself
     count, because nothing else can have earned its interest: neither money that
     came and went within a day nor a deposit made after the month closed.
-
-    The days are only as good as the dates in YNAB, which are Pluggy's UTC ones. A
-    movement after 21:00 in São Paulo counts on the next day, so a large one can
-    make this too high. Fixing those dates is tracked in Linear KEV-1942.
     """
     change_by_day = defaultdict(int)
     for transaction in transactions:

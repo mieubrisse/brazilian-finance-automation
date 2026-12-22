@@ -242,9 +242,6 @@ balance as one transaction dated the month's last day, with the import id
 - **That failure stops by itself after about five days, fixed or not.** The
   month is then left out, and the next month's comparison covers both. It may be
   refused in turn, since two months' interest is held to one month's limit.
-- **The limit is a coarse check.** Transactions carry UTC dates, so a large
-  movement after 21:00 in São Paulo counts as held overnight and can raise that
-  month's limit (Linear KEV-1942).
 - **A small deposit that never reached YNAB is taken for interest**, since only
   the size tells them apart. Compare an odd-looking entry with the statement.
 - **Never print the amounts**, in a log line, an error or a fixture: this
@@ -262,7 +259,10 @@ with `409 Conflict` rather than creating it. The sync treats 409 as
 re-issues every transaction under a new id, so after reconnecting, re-importing
 dates already present in YNAB will genuinely duplicate them. Bound any backfill
 to start after the last transaction already in the budget and reconcile the
-boundary by date and amount rather than trusting `import_id`.
+boundary by date and amount rather than trusting `import_id`. Allow a day's
+difference there: a transaction made from 21:00 on in São Paulo and imported
+before 2026-12-23 kept its UTC day, so it sits one day later in YNAB than the
+sync dates it now (Linear KEV-1942).
 
 Deleting a transaction in YNAB is irreversible — there is no undelete, and
 recreating it severs its link to the imported bank record permanently. Diagnose

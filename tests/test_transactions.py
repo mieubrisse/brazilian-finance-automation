@@ -132,6 +132,53 @@ def test_pluggy_amounts_convert_to_exact_milliunits(pluggy_amount, expected_mill
     assert transaction.amount == expected_milliunits
 
 
+@pytest.mark.parametrize(
+    "pluggy_time, expected_date",
+    [
+        # 21:30 in São Paulo is already the next day in UTC.
+        (datetime(2026, 3, 10, 0, 30, tzinfo=timezone.utc), date(2026, 3, 9)),
+        # The same on a month's last day, and on a year's.
+        (datetime(2026, 12, 1, 0, 30, tzinfo=timezone.utc), date(2026, 11, 30)),
+        (datetime(2027, 1, 1, 0, 30, tzinfo=timezone.utc), date(2026, 12, 31)),
+        # The last second of the 9th in São Paulo, and the first of the 10th.
+        (datetime(2026, 3, 10, 2, 59, 59, tzinfo=timezone.utc), date(2026, 3, 9)),
+        (datetime(2026, 3, 10, 3, 0, tzinfo=timezone.utc), date(2026, 3, 10)),
+        # Midday is the same day on both clocks.
+        (datetime(2026, 3, 9, 15, 0, tzinfo=timezone.utc), date(2026, 3, 9)),
+        # No time of day: Pluggy sends midnight UTC, and the day is as stated.
+        (datetime(2026, 3, 10, tzinfo=timezone.utc), date(2026, 3, 10)),
+        (datetime(2026, 12, 1, tzinfo=timezone.utc), date(2026, 12, 1)),
+    ],
+)
+def test_a_transaction_is_dated_by_its_day_in_sao_paulo(
+    requests_mock, pluggy_time, expected_date
+):
+    create_mock = requests_mock.post(
+        YNAB_CREATE_TRANSACTION_URL, status_code=201, json={}
+    )
+
+    send_transactions_to_ynab(
+        transactions=normalize_transactions(
+            [
+                build_pluggy_transaction(
+                    transaction_id="fake-transaction-1",
+                    amount=-12.5,
+                    transaction_type="DEBIT",
+                    description="Fake purchase|FAKE MERCHANT",
+                    date=pluggy_time,
+                )
+            ]
+        ),
+        budget_id=FAKE_YNAB_BUDGET_ID,
+        account_id=FAKE_YNAB_ACCOUNT_ID,
+    )
+
+    sent = create_mock.last_request.json()["transaction"]
+    assert sent["date"] == expected_date.isoformat()
+    # YNAB knows a repeat by this id alone, so the day must not find its way in.
+    assert sent["import_id"] == "fake-transaction-1"
+
+
 def test_a_corrected_amount_does_not_make_an_imported_transaction_look_new(
     requests_mock,
 ):
