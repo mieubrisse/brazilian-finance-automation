@@ -36,4 +36,4 @@ jobs:
           ACCOUNT_0_PLUGGY_ID: ${{ secrets.ACCOUNT_0_PLUGGY_ID }}
           ACCOUNT_1_PLUGGY_ID: ${{ secrets.ACCOUNT_1_PLUGGY_ID }}
           ACCOUNT_2_PLUGGY_ID: ${{ secrets.ACCOUNT_2_PLUGGY_ID }}
-        run: uv run python financas_automatizadas/diagnose.py
+        run: uv run python financas_automatizadas/probe.py
