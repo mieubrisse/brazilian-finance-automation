@@ -193,6 +193,28 @@ def test_the_largest_plausible_difference_is_entered(
         # Money the bank never confirmed earned nothing.
         ([build_ynab_transaction(-4_040_000, cleared="uncleared")], False),
         ([build_ynab_transaction(-500_000)], False),
+        # A bank statement's reconciled lines moved real money too.
+        ([build_ynab_transaction(-4_040_000, cleared="reconciled")], True),
+        # Money that came and went within a day earned nothing, whichever of the
+        # two YNAB lists first.
+        (
+            [build_ynab_transaction(4_000_000), build_ynab_transaction(-4_000_000)],
+            False,
+        ),
+        (
+            [build_ynab_transaction(-4_000_000), build_ynab_transaction(4_000_000)],
+            False,
+        ),
+        # Nor did a deposit made after December closed, spent or not.
+        (
+            [
+                build_ynab_transaction(4_000_000, date="2027-01-01"),
+                build_ynab_transaction(-4_000_000, date="2027-01-02"),
+            ],
+            False,
+        ),
+        # Money held on the month's last night did, though it left on the 1st.
+        ([build_ynab_transaction(-4_040_000, date="2027-01-01")], True),
     ],
 )
 def test_interest_is_judged_by_the_highest_balance_held(
@@ -207,6 +229,24 @@ def test_interest_is_judged_by_the_highest_balance_held(
 
     assert exit_code == (0 if is_entered else 1)
     assert (ynab_create.call_count == 1) == is_entered
+
+
+def test_a_deposit_after_the_month_closed_does_not_excuse_a_refused_difference(
+    requests_mock, capsys, ynab_create
+):
+    # 150 is missing from YNAB, on 1000 held all December. The 9000 that arrives
+    # and stays in January must not make that look like December's interest.
+    exit_code, _ = run_sync(
+        requests_mock,
+        capsys,
+        now=datetime(2027, 1, 4, 6, 5, tzinfo=timezone.utc),
+        bank_balance=10_150.0,
+        ynab_balance=10_000_000,
+        ynab_transactions=[build_ynab_transaction(9_000_000, date="2027-01-03")],
+    )
+
+    assert exit_code == 1
+    assert ynab_create.call_count == 0
 
 
 def test_an_empty_or_overdrawn_account_never_passes_for_interest(

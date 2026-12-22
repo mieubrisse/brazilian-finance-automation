@@ -15,6 +15,7 @@ This repository's Action logs are public. Nothing here may print a balance, a
 difference or an interest amount, not even in an error.
 """
 
+from collections import defaultdict
 from datetime import date, datetime, timedelta
 from itertools import accumulate
 from zoneinfo import ZoneInfo
@@ -32,11 +33,10 @@ BANK_TIME_ZONE = ZoneInfo("America/Sao_Paulo")
 # A month missed altogether is not lost: the next month's difference holds it.
 LAST_DAY_TO_ENTER_PREVIOUS_MONTH = 5
 
-# The most a difference may be, as a percentage of the highest balance held since
-# the month began, and still pass for one month's interest. Brazil's benchmark
-# rate comes to a little over 1% a month in 2026. Not a percentage of the closing
-# balance: interest earned before a large payment can be far more than 2% of what
-# the payment left.
+# The most a difference may be, as a percentage of the highest balance the month
+# held, and still pass for its interest. Brazil's benchmark rate comes to a little
+# over 1% a month in 2026. Not a percentage of the closing balance: interest
+# earned before a large payment can be far more than 2% of what the payment left.
 MAX_INTEREST_PERCENT_OF_HIGHEST_BALANCE = 2
 
 # The payee the hand-made entries for the months before this existed carry.
@@ -89,7 +89,7 @@ def enter_interest(
         return f"none to enter for {month_name}, YNAB already matches the bank"
     _refuse_unless_plausible(
         difference,
-        highest_balance=_find_highest_balance(cleared_balance, transactions),
+        highest_balance=_find_highest_balance(month, cleared_balance, transactions),
         month_name=month_name,
     )
 
@@ -134,18 +134,29 @@ def _find_last_day(month: date) -> date:
     return a_day_in_the_next_month.replace(day=1) - timedelta(days=1)
 
 
-def _find_highest_balance(cleared_balance: int, transactions: list[dict]) -> int:
+def _find_highest_balance(
+    month: date, cleared_balance: int, transactions: list[dict]
+) -> int:
     """
-    The highest cleared balance held since the first of these transactions,
-    worked out backwards from the balance now.
+    The highest cleared balance the account held overnight in the month, counting
+    the one it opened with.
+
+    Worked out backwards from the balance now, so `transactions` has to hold
+    everything since the month began. Only overnight balances of the month itself
+    count, because nothing else can have earned its interest: neither money that
+    came and went within a day nor a deposit made after the month closed.
     """
-    changes = [
-        transaction["amount"]
-        for transaction in sorted(transactions, key=lambda each: each["date"])
-        if transaction["cleared"] != "uncleared"
+    change_by_day = defaultdict(int)
+    for transaction in transactions:
+        if transaction["cleared"] != "uncleared":
+            change_by_day[transaction["date"]] += transaction["amount"]
+
+    opening_balance = cleared_balance - sum(change_by_day.values())
+    last_day = _find_last_day(month).isoformat()
+    changes_within_month = [
+        change_by_day[day] for day in sorted(change_by_day) if day <= last_day
     ]
-    opening_balance = cleared_balance - sum(changes)
-    return max(accumulate(changes, initial=opening_balance))
+    return max(accumulate(changes_within_month, initial=opening_balance))
 
 
 def _refuse_unless_plausible(
@@ -164,7 +175,7 @@ def _refuse_unless_plausible(
             f"No interest entered for {month_name}: the bank holds more than "
             "YNAB's cleared balance by too much to be one month's interest "
             f"(over {MAX_INTEREST_PERCENT_OF_HIGHEST_BALANCE}% of the highest "
-            "balance held since the month began). Look for money received that "
+            "balance the month held). Look for money received that "
             "never reached YNAB, or a transaction deleted or left uncleared "
             "there. If it really is interest, enter it by hand. The amounts are left out because this log is public."
         )
