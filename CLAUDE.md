@@ -236,9 +236,11 @@ balance as one transaction dated the month's last day, with the import id
   `sync-to-ynab.yml`, the first month to enter. Leave it off an account whose
   feed carries interest.
 - **A difference that cannot be interest fails the run and enters nothing**:
-  the bank holding less than YNAB, or more by over 2% of the balance. That means
-  a transaction is missing, duplicated, changed or uncleared in YNAB. Find it;
-  do not raise the limit to get past it.
+  the bank holding less than YNAB, or more by over 2% of the highest balance held
+  since the month began. Look for a transaction that is missing, duplicated,
+  changed or uncleared in YNAB before raising the limit.
+- **That failure stops by itself after about five days, fixed or not.** The
+  month is then left out, and the next month's comparison covers both.
 - **A small deposit that never reached YNAB is taken for interest**, since only
   the size tells them apart. Compare an odd-looking entry with the statement.
 - **Never print the amounts**, in a log line, an error or a fixture: this

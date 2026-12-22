@@ -16,6 +16,7 @@ difference or an interest amount, not even in an error.
 """
 
 from datetime import date, datetime, timedelta
+from itertools import accumulate
 from zoneinfo import ZoneInfo
 
 import ynab
@@ -31,10 +32,12 @@ BANK_TIME_ZONE = ZoneInfo("America/Sao_Paulo")
 # A month missed altogether is not lost: the next month's difference holds it.
 LAST_DAY_TO_ENTER_PREVIOUS_MONTH = 5
 
-# The most a difference may be, as a percentage of the bank balance, and still
-# pass for one month's interest. Brazil's benchmark rate comes to a little over
-# 1% a month in 2026, which leaves room for a balance that fell during the month.
-MAX_INTEREST_PERCENT_OF_BALANCE = 2
+# The most a difference may be, as a percentage of the highest balance held since
+# the month began, and still pass for one month's interest. Brazil's benchmark
+# rate comes to a little over 1% a month in 2026. Not a percentage of the closing
+# balance: interest earned before a large payment can be far more than 2% of what
+# the payment left.
+MAX_INTEREST_PERCENT_OF_HIGHEST_BALANCE = 2
 
 # The payee the hand-made entries for the months before this existed carry.
 INTEREST_PAYEE = "Nubank rendimento"
@@ -71,21 +74,24 @@ def enter_interest(
 
     # The same every time for one month, so YNAB itself refuses a second entry.
     import_id = f"rendimento:{month_name}"
-    if ynab.has_transaction(
-        import_id=import_id,
-        since=month,
-        budget_id=ynab_budget_id,
-        account_id=ynab_account_id,
-    ):
+    transactions = ynab.get_transactions_since(
+        since=month, budget_id=ynab_budget_id, account_id=ynab_account_id
+    )
+    if any(transaction["import_id"] == import_id for transaction in transactions):
         return f"{month_name} is already entered"
 
-    bank_balance = get_account_balance(pluggy_account_id, pluggy_api_key)
-    difference = bank_balance - ynab.get_cleared_balance(
+    cleared_balance = ynab.get_cleared_balance(
         budget_id=ynab_budget_id, account_id=ynab_account_id
     )
+    bank_balance = get_account_balance(pluggy_account_id, pluggy_api_key)
+    difference = bank_balance - cleared_balance
     if difference == 0:
         return f"none to enter for {month_name}, YNAB already matches the bank"
-    _refuse_unless_plausible(difference, bank_balance, month_name)
+    _refuse_unless_plausible(
+        difference,
+        highest_balance=_find_highest_balance(cleared_balance, transactions),
+        month_name=month_name,
+    )
 
     result = ynab.send_transactions_to_ynab(
         transactions=[
@@ -128,8 +134,22 @@ def _find_last_day(month: date) -> date:
     return a_day_in_the_next_month.replace(day=1) - timedelta(days=1)
 
 
+def _find_highest_balance(cleared_balance: int, transactions: list[dict]) -> int:
+    """
+    The highest cleared balance held since the first of these transactions,
+    worked out backwards from the balance now.
+    """
+    changes = [
+        transaction["amount"]
+        for transaction in sorted(transactions, key=lambda each: each["date"])
+        if transaction["cleared"] != "uncleared"
+    ]
+    opening_balance = cleared_balance - sum(changes)
+    return max(accumulate(changes, initial=opening_balance))
+
+
 def _refuse_unless_plausible(
-    difference: int, bank_balance: int, month_name: str
+    difference: int, highest_balance: int, month_name: str
 ) -> None:
     if difference < 0:
         raise ImplausibleInterestError(
@@ -139,12 +159,12 @@ def _refuse_unless_plausible(
             "The amounts are left out because this log is public."
         )
 
-    if difference * 100 > bank_balance * MAX_INTEREST_PERCENT_OF_BALANCE:
+    if difference * 100 > highest_balance * MAX_INTEREST_PERCENT_OF_HIGHEST_BALANCE:
         raise ImplausibleInterestError(
             f"No interest entered for {month_name}: the bank holds more than "
             "YNAB's cleared balance by too much to be one month's interest "
-            f"(over {MAX_INTEREST_PERCENT_OF_BALANCE}% of the balance). Look for "
-            "money received that never reached YNAB, or a transaction deleted "
-            "or left uncleared there. If it really is interest, enter it by "
-            "hand. The amounts are left out because this log is public."
+            f"(over {MAX_INTEREST_PERCENT_OF_HIGHEST_BALANCE}% of the highest "
+            "balance held since the month began). Look for money received that "
+            "never reached YNAB, or a transaction deleted or left uncleared "
+            "there. If it really is interest, enter it by hand. The amounts are left out because this log is public."
         )

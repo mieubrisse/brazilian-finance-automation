@@ -55,13 +55,27 @@ def ynab_create(requests_mock):
     return requests_mock.post(YNAB_CREATE_TRANSACTION_URL, status_code=201, json={})
 
 
+def build_ynab_transaction(
+    amount: int,
+    date: str = "2026-12-20",
+    import_id: str | None = None,
+    cleared: str = "cleared",
+) -> dict:
+    return {
+        "import_id": import_id,
+        "amount": amount,
+        "date": date,
+        "cleared": cleared,
+    }
+
+
 def run_sync(
     requests_mock,
     capsys,
     now: datetime = JANUARY_2,
     bank_balance=BANK_BALANCE,
     ynab_balance: int = YNAB_BALANCE_BEFORE_INTEREST,
-    entered_import_ids: tuple = (),
+    ynab_transactions: tuple = (),
     connection_error: dict | None = None,
 ) -> tuple[int, str]:
     """Runs the whole sync, returning its exit code and everything it printed."""
@@ -87,13 +101,7 @@ def run_sync(
     )
     requests_mock.get(
         f"{YNAB_ACCOUNT_URL}/transactions",
-        json={
-            "data": {
-                "transactions": [
-                    {"import_id": import_id} for import_id in entered_import_ids
-                ]
-            }
-        },
+        json={"data": {"transactions": list(ynab_transactions)}},
     )
 
     exit_code = 0
@@ -128,7 +136,10 @@ def test_a_month_already_entered_is_left_alone(requests_mock, capsys, ynab_creat
         requests_mock,
         capsys,
         ynab_balance=2_000_000,
-        entered_import_ids=(None, "rendimento:2026-12"),
+        ynab_transactions=(
+            build_ynab_transaction(-5_000),
+            build_ynab_transaction(9_000, import_id="rendimento:2026-12"),
+        ),
     )
 
     assert exit_code == 0
@@ -141,8 +152,8 @@ def test_a_month_already_entered_is_left_alone(requests_mock, capsys, ynab_creat
     [
         (1_000_010, "the bank holds LESS than"),
         (2_000_000, "the bank holds LESS than"),
-        # One centavo past 2% of the bank balance.
-        (979_990, "too much to be one month's interest"),
+        # One centavo past 2% of a balance that never changed.
+        (980_390, "too much to be one month's interest"),
         (500_000, "too much to be one month's interest"),
     ],
 )
@@ -159,10 +170,43 @@ def test_a_difference_that_cannot_be_interest_fails_and_enters_nothing(
 def test_the_largest_plausible_difference_is_entered(
     requests_mock, capsys, ynab_create
 ):
-    exit_code, _ = run_sync(requests_mock, capsys, ynab_balance=980_000)
+    exit_code, _ = run_sync(requests_mock, capsys, ynab_balance=980_400)
 
     assert exit_code == 0
     assert ynab_create.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("ynab_transactions", "is_entered"),
+    [
+        # 40 of interest on the 1000 left is only plausible because 5000 was
+        # held until a payment late in the month...
+        ([build_ynab_transaction(-4_040_000, date="2026-12-28")], True),
+        # ...or for some of it, whatever order YNAB lists the changes in.
+        (
+            [
+                build_ynab_transaction(-4_040_000, date="2026-12-28"),
+                build_ynab_transaction(4_040_000, date="2026-12-03"),
+            ],
+            True,
+        ),
+        # Money the bank never confirmed earned nothing.
+        ([build_ynab_transaction(-4_040_000, cleared="uncleared")], False),
+        ([build_ynab_transaction(-500_000)], False),
+    ],
+)
+def test_interest_is_judged_by_the_highest_balance_held(
+    requests_mock, capsys, ynab_create, ynab_transactions, is_entered
+):
+    exit_code, _ = run_sync(
+        requests_mock,
+        capsys,
+        ynab_balance=960_000,
+        ynab_transactions=ynab_transactions,
+    )
+
+    assert exit_code == (0 if is_entered else 1)
+    assert (ynab_create.call_count == 1) == is_entered
 
 
 def test_an_empty_or_overdrawn_account_never_passes_for_interest(
@@ -286,6 +330,37 @@ def test_an_unreadable_balance_fails_without_being_quoted(
 
     assert exit_code == 1
     assert "Could not read the account's balance" in output
+    assert "7654" not in output
+    assert ynab_create.call_count == 0
+
+
+@pytest.mark.parametrize("failing_read", ["health check", "balance", "transactions"])
+def test_a_pluggy_error_answer_is_not_quoted(
+    requests_mock, capsys, ynab_create, monkeypatch, failing_read
+):
+    error_reference = "00000000-0000-4000-8000-000000000001"
+    refusal = {
+        "status_code": 500,
+        "json": {"errorId": error_reference, "account": {"balance": 7654.32}},
+    }
+    register_get = requests_mock.get
+
+    def register_with_a_failure(url, **answer):
+        if failing_read == "transactions" and "transactions?accountId" in url:
+            return register_get(url, **refusal)
+        if failing_read != "transactions" and url.endswith(f"accounts/{ACCOUNT_ID}"):
+            is_first_read_fine = failing_read == "balance"
+            answers = [answer] * is_first_read_fine + [refusal]
+            return register_get(url, answers)
+        return register_get(url, **answer)
+
+    monkeypatch.setattr(requests_mock, "get", register_with_a_failure)
+
+    exit_code, output = run_sync(requests_mock, capsys)
+
+    assert exit_code == 1
+    assert "Pluggy returned HTTP 500" in output
+    assert error_reference in output
     assert "7654" not in output
     assert ynab_create.call_count == 0
 

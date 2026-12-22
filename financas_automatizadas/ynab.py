@@ -92,17 +92,16 @@ def get_cleared_balance(budget_id: str, account_id: str) -> int:
     return data["account"]["cleared_balance"]
 
 
-def has_transaction(
-    import_id: str, since: date, budget_id: str, account_id: str
-) -> bool:
+def get_transactions_since(
+    since: date, budget_id: str, account_id: str
+) -> list[dict]:
+    """The account's transactions as YNAB reports them, amounts in milliunits."""
     data = _get_data_or_raise(
         f"budgets/{budget_id}/accounts/{account_id}/transactions",
         "listing the account's transactions",
         params={"since_date": since.isoformat()},
     )
-    return any(
-        transaction["import_id"] == import_id for transaction in data["transactions"]
-    )
+    return data["transactions"]
 
 
 def _get_data_or_raise(
