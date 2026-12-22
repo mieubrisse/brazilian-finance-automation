@@ -7,9 +7,8 @@ Two guarantees, both load-bearing because this pipeline touches real money:
 1. No test can reach a real API. Every test runs inside a strict
    `requests_mock`, which raises on any URL a test has not explicitly mocked.
    "No real call happened" is therefore something the suite proves, not
-   something each test author promises. That matters most for Pluggy, whose
-   connections can be knocked offline for a month by overuse, and for YNAB,
-   whose writes land in a live budget.
+   something each test author promises. That matters most for YNAB, whose
+   writes land in a live budget.
 
 2. No test reads a developer's real configuration. The application reads
    settings through python-decouple, which falls back to a `.env` file. On a

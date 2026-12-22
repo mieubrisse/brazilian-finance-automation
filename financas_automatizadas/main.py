@@ -4,7 +4,7 @@ from decouple import config
 
 import ynab
 from my_pluggy import (
-    RECENT_WINDOW_MAX_DAYS,
+    DEFAULT_LOOKBACK_DAYS,
     check_connection_health,
     get_api_key,
     get_lookback_days,
@@ -168,26 +168,28 @@ def announce_staleness_reference_time(staleness_reference_time: datetime) -> Non
 
 def announce_window() -> None:
     """
-    States the window being requested, and whether it costs a rationed request.
+    States the window being requested, and what a wider one than usual can do.
 
-    Worth shouting about: a window reaching past the recent boundary spends one
-    of only four non-recent Open Finance requests allowed per product per month,
-    and exhausting them stops the bank syncing until the next calendar month. A
-    run that quietly did that would be a nasty surprise.
+    A wide window spends no bank allowance: it re-reads what Pluggy has already
+    stored. The two things worth knowing before running one are that it cannot
+    recover a day Pluggy never collected, and that after a bank is reconnected
+    it duplicates whatever it covers that was imported before.
     """
     lookback_days = get_lookback_days()
     print(f"Looking back {lookback_days} days.")
 
-    if lookback_days <= RECENT_WINDOW_MAX_DAYS:
+    if lookback_days <= DEFAULT_LOOKBACK_DAYS:
         return
 
     print("")
     print(
-        f"⚠️  BACKFILL MODE: {lookback_days} days reaches past the {RECENT_WINDOW_MAX_DAYS}-day "
-        "recent window, so this run spends ONE of the four non-recent Open "
-        "Finance requests allowed per product per calendar month. Exhaust them "
-        "and the bank stops syncing until next month. Do not re-run this "
-        "casually."
+        f"ℹ️  BACKFILL: {lookback_days} days is wider than the daily "
+        f"{DEFAULT_LOOKBACK_DAYS}. This only reads what Pluggy has already stored, "
+        "so it spends no Open Finance allowance and is safe to repeat. A day "
+        "Pluggy never collected from the bank will not appear, however wide the "
+        "window. If a bank was reconnected, YNAB does not recognise what was "
+        "imported before that, so a window reaching back over it creates "
+        "duplicates."
     )
     print("")
 

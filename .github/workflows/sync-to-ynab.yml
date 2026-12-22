@@ -4,11 +4,11 @@ on:
     inputs:
       lookback_days:
         description: >-
-          Days to look back. Leave blank for the daily default of 6. Anything
-          above 6 reaches past Open Finance's "recent" window and spends ONE of
-          only FOUR non-recent requests allowed per product per calendar month;
-          exhausting them stops the bank syncing until next month. Set this
-          wide enough to cover the whole gap in a single run.
+          Days to look back. Leave blank for the daily default of 6. To
+          backfill a gap, set it wide enough to cover the whole gap: this only
+          reads what Pluggy has already stored, so it spends no Open Finance
+          allowance. If a bank was reconnected, start after the last
+          transaction already in YNAB instead, or it will be duplicated.
         required: false
         type: string
   schedule:
