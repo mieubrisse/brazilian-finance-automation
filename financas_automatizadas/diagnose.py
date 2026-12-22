@@ -1,242 +1,74 @@
 """
-Reports what the configured Pluggy credentials can actually see.
-
-It answers the questions the sync itself cannot: do these credentials see this
-item at all, is it healthy, and what are its accounts?
-
-Pluggy exposes no endpoint that lists items, so an application's contents cannot
-be discovered. The items come from one of two places instead: the configured
-accounts, each of which names the item it belongs to, or a list read off the
-dashboard and handed in, for an item no configured account leads to.
-
-Item and account ids are printed abbreviated, and account balances not at all:
-this runs in a public repository and its logs are world-readable.
+Throwaway read-only probe for KEV-1800, never merged. Asks whether Pluggy sends
+Nubank's interest. Prints counts, months, field names and yes/no only: no amount.
 """
-
 import re
 import sys
+from collections import Counter
+from datetime import date, timedelta
+from decimal import Decimal
 
 import requests
 from decouple import config
 
 from my_pluggy import PLUGGY_URL, get_api_key
-from public_log import (
-    PLUGGY_ID_PATTERN,
-    abbreviate,
-    abbreviate_ids_in,
-    mask_in_action_log,
-)
 
-ITEM_IDS_ENVVAR = "DIAGNOSE_ITEM_IDS"
-
-HOW_TO_GIVE_ITEM_IDS = (
-    "To diagnose an item no configured account leads to, such as a connection "
-    "that was just remade, read its id from the Items list of your application "
-    f"at https://dashboard.pluggy.ai and set {ITEM_IDS_ENVVAR} to it: as a "
-    "repository SECRET for the workflow, never as a dispatch input or a "
-    "variable, because this repository's run logs are public and show both."
-)
+INTEREST = re.compile(r"rendimento|\brend\b|juros|remunera|yield|interest", re.I)
+YNAB = "https://api.ynab.com/v1"
 
 
-def main() -> None:
-    given_item_ids = get_given_item_ids()
+def main():
+    key = get_api_key(config("PLUGGY_CLIENT_ID"), config("PLUGGY_CLIENT_SECRET"))
+    ph = {"accept": "application/json", "X-API-KEY": key}
+    yh = {"Authorization": "Bearer " + config("YNAB_TOKEN")}
+    for i in (0, 2):
+        print(f"=== account {i}")
+        aid = config(f"ACCOUNT_{i}_PLUGGY_ID")
+        acct = requests.get(f"{PLUGGY_URL}accounts/{aid}", headers=ph).json()
+        print("account fields:", sorted(acct))
+        print("balance type:", type(acct.get("balance")).__name__)
+        print("account updatedAt:", acct.get("updatedAt"))
+        bank = acct.get("bankData") or {}
+        for k in sorted(bank):
+            v = bank[k]
+            if isinstance(v, (int, float)):
+                print(f"bankData.{k}: number, nonzero={v != 0}, "
+                      f"equals balance={v == acct['balance']}")
+            else:
+                print(f"bankData.{k}: {type(v).__name__}")
 
-    print("Authenticating with Pluggy...")
-    api_key = get_api_key(
-        client_id=config("PLUGGY_CLIENT_ID"),
-        client_secret=config("PLUGGY_CLIENT_SECRET"),
-    )
-    print("✅ Authentication succeeded -- the client id and secret are valid.")
-    print("")
+        txs, page, pages = [], 1, 1
+        start = date.today() - timedelta(days=364)
+        while page <= pages:
+            d = requests.get(f"{PLUGGY_URL}transactions", headers=ph, params={
+                "accountId": aid, "from": str(start), "to": str(date.today()),
+                "page": page, "pageSize": 500}).json()
+            txs += d["results"]
+            pages = d.get("totalPages", 1)
+            page += 1
+        print("transactions:", len(txs), "by status:", dict(Counter(t.get("status") for t in txs)))
+        hits = [t for t in txs if INTEREST.search(" ".join(
+            str(t.get(k)) for k in ("description", "descriptionRaw", "category", "operationType")))]
+        print("interest-like:", len(hits), "by month:", dict(sorted(Counter(t["date"][:7] for t in hits).items())))
+        print("operationTypes:", dict(Counter(t.get("operationType") for t in txs)))
 
-    # An item or account these credentials cannot see is an answer. Pluggy being
-    # down or unreachable is no answer at all, so such a run must not go green.
-    was_everything_answered = True
-    if given_item_ids:
-        print(
-            f"Diagnosing only the {len(given_item_ids)} item(s) listed in "
-            f"{ITEM_IDS_ENVVAR}. Delete it to go back to the configured accounts."
-        )
-        item_ids = given_item_ids
-    else:
-        item_ids, was_everything_answered = find_items_of_configured_accounts(api_key)
-    print("")
-
-    if not item_ids:
-        print(f"❌ No item to diagnose. {HOW_TO_GIVE_ITEM_IDS}")
-        sys.exit(1)
-
-    for item_id in item_ids:
-        try:
-            describe_item(item_id, api_key)
-        except requests.RequestException as request_error:
-            print(
-                "❌ No answer from Pluggy: "
-                f"{abbreviate_ids_in(str(request_error))}"
-            )
-            print("")
-            was_everything_answered = False
-
-    if not was_everything_answered:
-        sys.exit(1)
-
-
-def get_given_item_ids() -> list[str]:
-    """
-    The items listed by hand, masked in the Action log before anything prints.
-
-    GitHub masks a secret only as the whole value, so a list of several ids
-    leaves each one on its own unmasked until this does it.
-    """
-    raw_item_ids = config(ITEM_IDS_ENVVAR, default="")
-    item_ids = [item_id for item_id in re.split(r"[,\s]+", raw_item_ids) if item_id]
-
-    # A mistyped id is still most of a real one, so say which, not what.
-    malformed_positions = [
-        position
-        for position, item_id in enumerate(item_ids, start=1)
-        if not PLUGGY_ID_PATTERN.fullmatch(item_id)
-    ]
-    if malformed_positions:
-        print(
-            f"Error: of the {len(item_ids)} values in {ITEM_IDS_ENVVAR}, these "
-            f"are not Pluggy item ids (by position): {malformed_positions}. An "
-            "item id is a UUID, read from the Items list of your application at "
-            "https://dashboard.pluggy.ai"
-        )
-        sys.exit(1)
-
-    for item_id in item_ids:
-        mask_in_action_log(item_id)
-    return item_ids
+        b, a = config(f"ACCOUNT_{i}_YNAB_BUDGET_ID"), config(f"ACCOUNT_{i}_YNAB_ID")
+        ya = requests.get(f"{YNAB}/budgets/{b}/accounts/{a}", headers=yh).json()["data"]["account"]
+        yt = requests.get(f"{YNAB}/budgets/{b}/accounts/{a}/transactions", headers=yh,
+                          params={"since_date": str(start)}).json()["data"]["transactions"]
+        have = {t["import_id"] for t in yt if t.get("import_id")}
+        missing = [t for t in txs if t["id"] not in have]
+        print("in Pluggy, id not in YNAB, by month:", dict(sorted(Counter(t["date"][:7] for t in missing).items())))
+        print("YNAB uncleared balance is zero:", ya["uncleared_balance"] == 0)
+        diff = Decimal(str(acct["balance"])) * 1000 - ya["cleared_balance"]
+        sign = "zero" if diff == 0 else "positive" if diff > 0 else "NEGATIVE"
+        print("bank minus YNAB cleared:", sign, "| within 2% of balance:",
+              abs(diff) <= abs(Decimal(str(acct["balance"])) * 1000) * Decimal("0.02"))
 
 
-def find_items_of_configured_accounts(api_key: str) -> tuple[list[str], bool]:
-    """
-    The items behind the accounts the sync is configured with, each once, and
-    whether Pluggy answered for every account.
-    """
-    item_ids = []
-    was_every_account_answered = True
-    is_any_account_lost = False
-
-    print("Looking up the item behind each configured account...")
-    for envvar, account_id in get_configured_account_ids():
-        try:
-            response = get_answer(f"accounts/{account_id}", api_key)
-            item_id = response.json().get("itemId") if response.ok else None
-        except requests.RequestException as request_error:
-            print(
-                f"  ❌ {envvar}: no answer from Pluggy: "
-                f"{abbreviate_ids_in(str(request_error))}"
-            )
-            was_every_account_answered = False
-            continue
-
-        if not response.ok:
-            print(
-                f"  ❌ {envvar}: these credentials CANNOT see this account: HTTP "
-                f"{response.status_code} -- {abbreviate_ids_in(response.text)}"
-            )
-            is_any_account_lost = True
-            continue
-
-        if not item_id:
-            print(f"  ❌ {envvar}: Pluggy's account record names no item")
-            was_every_account_answered = False
-            continue
-
-        mask_in_action_log(item_id)
-        print(f"  {envvar}: item {abbreviate(item_id)}")
-        if item_id not in item_ids:
-            item_ids.append(item_id)
-
-    if is_any_account_lost and item_ids:
-        print(f"  {HOW_TO_GIVE_ITEM_IDS}")
-    return item_ids, was_every_account_answered
-
-
-def get_configured_account_ids() -> list[tuple[str, str]]:
-    """Each ACCOUNT_<n>_PLUGGY_ID that is set, with its name, counting from 0."""
-    account_ids = []
-    index = 0
-    while True:
-        envvar = f"ACCOUNT_{index}_PLUGGY_ID"
-        account_id = config(envvar, default=None)
-        if account_id is None:
-            return account_ids
-        # GitHub passes a secret that does not exist as an empty string.
-        if account_id:
-            account_ids.append((envvar, account_id))
-        index += 1
-
-
-def get_answer(
-    path: str, api_key: str, params: dict | None = None
-) -> requests.Response:
-    """
-    Asks Pluggy, raising when it gives no verdict: an outage or a rate limit
-    says nothing about whether these credentials can see something.
-    """
-    response = requests.get(
-        url=f"{PLUGGY_URL}{path}",
-        params=params,
-        headers={"accept": "application/json", "X-API-KEY": api_key},
-    )
-    is_verdict = (
-        response.status_code < requests.codes.server_error
-        and response.status_code != requests.codes.too_many_requests
-    )
-    if not is_verdict:
-        raise requests.HTTPError(f"HTTP {response.status_code} -- {response.text}")
-    return response
-
-
-def describe_item(item_id: str, api_key: str) -> None:
-    print(f"=== Item {abbreviate(item_id)} ===")
-
-    item_response = get_answer(f"items/{item_id}", api_key)
-    if not item_response.ok:
-        print(
-            f"❌ These credentials CANNOT see this item: HTTP "
-            f"{item_response.status_code} -- "
-            f"{abbreviate_ids_in(item_response.text)}"
-        )
-        print("")
-        return
-
-    item = item_response.json()
-    connector = item.get("connector") or {}
-    print(f"  Bank:             {connector.get('name')}")
-    print(f"  Status:           {item.get('status')}")
-    print(f"  Execution status: {item.get('executionStatus')}")
-    print(f"  Created at:       {item.get('createdAt')}")
-    print(f"  Last synced:      {item.get('lastUpdatedAt')}")
-    print(f"  Consent expires:  {item.get('consentExpiresAt')}")
-    print(f"  Next auto-sync:   {item.get('nextAutoSyncAt')}")
-    print(f"  Products:         {item.get('products')}")
-    print(f"  Error:            {abbreviate_ids_in(str(item.get('error')))}")
-
-    accounts_response = get_answer("accounts", api_key, params={"itemId": item_id})
-    if not accounts_response.ok:
-        print(
-            f"  ❌ Could not list accounts: HTTP "
-            f"{accounts_response.status_code} -- "
-            f"{abbreviate_ids_in(accounts_response.text)}"
-        )
-        print("")
-        return
-
-    accounts = accounts_response.json().get("results", [])
-    print(f"  Accounts ({len(accounts)}):")
-    for account in accounts:
-        print(
-            f"    - {account.get('name')} [{account.get('type')}"
-            f"/{account.get('subtype')}] id={abbreviate(account.get('id', ''))} "
-            f"{account.get('currencyCode')}"
-        )
-    print("")
-
-
-if __name__ == "__main__":
+try:
     main()
+except Exception as e:
+    print("probe failed:", type(e).__name__, "at line", e.__traceback__.tb_lineno,
+          e.__traceback__.tb_next.tb_lineno if e.__traceback__.tb_next else "")
+    sys.exit(1)
