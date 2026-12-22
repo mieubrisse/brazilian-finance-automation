@@ -76,7 +76,8 @@ Two fields that *are* worth trusting, and the sync now fails on both:
   needs no interpretation.
 
 The question that discriminates hardest, though: **can the configured account ids
-still be fetched?** A 404 there is unambiguous.
+still be fetched?** A 404 there proves the sync cannot get that account's data,
+so it is broken now. It does not prove the id is dead.
 
 Two consents, one visible
 -------------------------
