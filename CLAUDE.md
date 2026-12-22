@@ -221,6 +221,35 @@ while YNAB allows an access token 200 requests in any hour
 than that across all accounts fails partway with HTTP 429, and repeating the
 run does not finish it, because every run re-sends the window from its start.
 
+Nubank's interest
+-----------------
+
+Nubank pays interest on the checking balance, and Pluggy sends no transaction
+for it (a year of transactions, asked on 2026-12-22, held none; Itaú's feed does
+carry its interest). The balance Pluggy reports does include it. So
+`interest.py` works it out: in the first days of a month, once Pluggy has read
+the bank after the month closed, it enters the bank balance minus YNAB's cleared
+balance as one transaction dated the month's last day, with the import id
+`rendimento:<YYYY-MM>`.
+
+- **It is switched on per account** by `ACCOUNT_<n>_INTEREST_SINCE` in
+  `sync-to-ynab.yml`, the first month to enter. Leave it off an account whose
+  feed carries interest.
+- **A difference that cannot be interest fails the run and enters nothing**:
+  the bank holding less than YNAB, or more by over 2% of the highest overnight
+  balance the month held. Look for a transaction that is missing, duplicated,
+  changed or uncleared in YNAB before raising the limit.
+- **That failure stops by itself after about five days, fixed or not.** The
+  month is then left out, and the next month's comparison covers both. It may be
+  refused in turn, since two months' interest is held to one month's limit.
+- **The limit is a coarse check.** Transactions carry UTC dates, so a large
+  movement after 21:00 in São Paulo counts as held overnight and can raise that
+  month's limit (Linear KEV-1942).
+- **A small deposit that never reached YNAB is taken for interest**, since only
+  the size tells them apart. Compare an odd-looking entry with the statement.
+- **Never print the amounts**, in a log line, an error or a fixture: this
+  repository and its logs are public.
+
 Duplicates, and when protection disappears
 ------------------------------------------
 

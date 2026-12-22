@@ -1,4 +1,5 @@
 import re
+from datetime import date
 
 import requests
 from decouple import config
@@ -21,6 +22,9 @@ YNAB_ERROR_ID_PATTERN = re.compile(r"\d{3}(\.\d{1,3})?")
 YNAB_ERROR_NAME_PATTERN = re.compile(r"[a-z_]{1,40}")
 
 
+BASE_URL = "https://api.youneedabudget.com/v1"
+
+
 def get_amount(transaction: Transaction) -> int:
     if transaction.kind == TransactionKind.DEBIT:
         return -abs(transaction.amount)
@@ -33,8 +37,7 @@ def send_transactions_to_ynab(
     budget_id: str,
     account_id: str,
 ) -> AccountSyncResult:
-    base_url = "https://api.youneedabudget.com/v1"
-    url = f"{base_url}/budgets/{budget_id}/transactions"
+    url = f"{BASE_URL}/budgets/{budget_id}/transactions"
 
     created_count = 0
     already_imported_count = 0
@@ -74,6 +77,44 @@ def send_transactions_to_ynab(
         created_count=created_count,
         already_imported_count=already_imported_count,
     )
+
+
+def get_cleared_balance(budget_id: str, account_id: str) -> int:
+    """
+    The account's cleared balance in milliunits: what YNAB says the bank holds.
+
+    Not the full balance, which counts a transaction typed in before the bank
+    has settled it.
+    """
+    data = _get_data_or_raise(
+        f"budgets/{budget_id}/accounts/{account_id}", "reading the account"
+    )
+    return data["account"]["cleared_balance"]
+
+
+def get_transactions_since(
+    since: date, budget_id: str, account_id: str
+) -> list[dict]:
+    """The account's transactions as YNAB reports them, amounts in milliunits."""
+    data = _get_data_or_raise(
+        f"budgets/{budget_id}/accounts/{account_id}/transactions",
+        "listing the account's transactions",
+        params={"since_date": since.isoformat()},
+    )
+    return data["transactions"]
+
+
+def _get_data_or_raise(
+    path: str, description: str, params: dict | None = None
+) -> dict:
+    response = requests.get(f"{BASE_URL}/{path}", params=params, headers=headers)
+    if not response.ok:
+        raise RuntimeError(
+            f"YNAB returned HTTP {response.status_code} "
+            f"({describe_ynab_error(response)}) when {description}. YNAB's full "
+            "answer is left out because this log is public."
+        )
+    return response.json()["data"]
 
 
 def describe_rejection(

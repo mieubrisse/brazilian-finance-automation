@@ -36,6 +36,9 @@ jobs:
       ACCOUNT_0_PLUGGY_ID: ${{ secrets.ACCOUNT_0_PLUGGY_ID }}
       ACCOUNT_0_YNAB_BUDGET_ID: ${{ secrets.ACCOUNT_0_YNAB_BUDGET_ID }}
       ACCOUNT_0_YNAB_ID: ${{ secrets.ACCOUNT_0_YNAB_ID }}
+      # Nubank's feed leaves its interest out; the months before this one were
+      # entered by hand. See "Nubank's interest" in CLAUDE.md.
+      ACCOUNT_0_INTEREST_SINCE: "2026-12"
 
       ACCOUNT_1_NAME: ${{ vars.ACCOUNT_1_NAME }}
       ACCOUNT_1_PLUGGY_ID: ${{ secrets.ACCOUNT_1_PLUGGY_ID }}

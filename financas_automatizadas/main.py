@@ -1,8 +1,9 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from decouple import config
 
 import ynab
+from interest import enter_interest
 from my_pluggy import (
     DEFAULT_LOOKBACK_DAYS,
     check_connection_health,
@@ -30,6 +31,10 @@ ACCT_ENVVAR_SUFFIXES = [
     YNAB_BUDGET_ID_ENVVAR_SUFFIX,
     YNAB_ID_ENVVAR_SUFFIX,
 ]
+
+# Optional, unlike the ones above: the first month (YYYY-MM) whose interest to
+# enter, for an account whose bank feed leaves interest out. See interest.py.
+INTEREST_SINCE_ENVVAR_SUFFIX = "INTEREST_SINCE"
 
 def get_bank_accounts_from_env():
     """
@@ -70,10 +75,24 @@ def get_bank_accounts_from_env():
         if missing_info:
             sys.exit(1)
 
+        suffix_to_value[INTEREST_SINCE_ENVVAR_SUFFIX] = get_first_interest_month(
+            f"ACCOUNT_{idx}_{INTEREST_SINCE_ENVVAR_SUFFIX}"
+        )
+
         bank_accounts.append(suffix_to_value)
         idx += 1
 
     return bank_accounts
+
+def get_first_interest_month(envvar: str) -> date | None:
+    raw_month = str(config(envvar, default="")).strip()
+    if not raw_month:
+        return None
+    try:
+        return datetime.strptime(raw_month, "%Y-%m").date()
+    except ValueError:
+        print(f"Error: {envvar} must be a month written YYYY-MM")
+        sys.exit(1)
 
 def main() -> None:
     staleness_reference_time = get_staleness_reference_time()
@@ -132,13 +151,20 @@ def main() -> None:
             f"✅ {result.created_count} new transactions synced "
             f"({result.already_imported_count} already imported)"
         )
+
+        problems = list(health.problems)
+        first_interest_month = account[INTEREST_SINCE_ENVVAR_SUFFIX]
+        if first_interest_month is not None:
+            problems.extend(
+                sync_interest(account, first_interest_month, health, pluggy_api_key)
+            )
         print("")
 
         total_created += result.created_count
         total_already_imported += result.already_imported_count
 
-        if not health.is_healthy:
-            problems_by_account_name[name] = health.problems
+        if problems:
+            problems_by_account_name[name] = problems
 
     print(
         f"🎉 {total_created} total new transactions synced "
@@ -222,6 +248,47 @@ def sync_account(
     )
 
     return health, result
+
+def sync_interest(
+    account: dict,
+    first_month: date,
+    health: ConnectionHealth,
+    pluggy_api_key: str,
+) -> list[ConnectionProblem]:
+    """
+    Enters the last closed month's interest, returning what went wrong, if
+    anything. Problems are returned rather than raised because the account's
+    transactions have already been sent, and that must still be reported.
+    """
+    # The balance of a broken connection is not worth comparing, and the run is
+    # failing for the connection already.
+    if any(problem.severity == ProblemSeverity.BROKEN for problem in health.problems):
+        print("   Interest: not checked, because the connection is broken")
+        return []
+
+    try:
+        outcome = enter_interest(
+            first_month=first_month,
+            bank_data_as_of=health.last_updated_at,
+            pluggy_account_id=account[PLUGGY_ID_ENVVAR_SUFFIX],
+            pluggy_api_key=pluggy_api_key,
+            ynab_budget_id=account[YNAB_BUDGET_ID_ENVVAR_SUFFIX],
+            ynab_account_id=account[YNAB_ID_ENVVAR_SUFFIX],
+        )
+    except RuntimeError as error:
+        # Every RuntimeError this repo raises is worded for a public log.
+        description = str(error)
+    except Exception as error:
+        # Anything else could quote an amount, so only its kind is named.
+        description = f"Could not enter the month's interest ({type(error).__name__})."
+    else:
+        print(f"   Interest: {outcome}")
+        return []
+
+    print("❌ Interest not entered")
+    return [
+        ConnectionProblem(severity=ProblemSeverity.BROKEN, description=description)
+    ]
 
 def describe_timestamp(timestamp) -> str:
     if timestamp is None:

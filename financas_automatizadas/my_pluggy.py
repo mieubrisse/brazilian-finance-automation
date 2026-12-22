@@ -4,7 +4,7 @@ from decimal import Decimal
 import requests
 from decouple import config
 
-from public_log import abbreviate, abbreviate_ids_in
+from public_log import PLUGGY_ID_PATTERN, abbreviate, abbreviate_ids_in
 from schemas import ConnectionHealth, ConnectionProblem, ProblemSeverity, Transaction
 
 PLUGGY_URL = "https://api.pluggy.ai/"
@@ -195,6 +195,7 @@ def get_transactions(account_id: str, api_key: str) -> list[Transaction]:
     data = _get_json_or_raise(
         response,
         f"fetching transactions for account '{account_id}'",
+        can_quote_answer=False,
     )
 
     # Silently dropping the overflow is precisely the kind of quiet
@@ -214,6 +215,24 @@ def get_transactions(account_id: str, api_key: str) -> list[Transaction]:
         )
 
     return normalize_transactions(data["results"])
+
+
+def get_account_balance(account_id: str, api_key: str) -> int:
+    """
+    The account's balance in milliunits, as of the connection's last sync.
+
+    This is the balance Pluggy already stored, not the real-time one at
+    `accounts/{id}/balance`, which counts against an Open Finance limit.
+    """
+    account = _fetch_account(account_id, api_key)
+    try:
+        return convert_to_milliunits(account["balance"])
+    except Exception as error:
+        # The usual error text would quote the balance to a public log.
+        raise RuntimeError(
+            "Could not read the account's balance from Pluggy "
+            f"({type(error).__name__}). It is left out because this log is public."
+        ) from None
 
 
 def check_connection_health(
@@ -470,7 +489,9 @@ def _fetch_account(account_id: str, api_key: str) -> dict:
             "needs updating."
         )
 
-    return _get_json_or_raise(response, f"fetching account '{account_id}'")
+    return _get_json_or_raise(
+        response, f"fetching account '{account_id}'", can_quote_answer=False
+    )
 
 
 def _fetch_item(item_id: str, api_key: str) -> dict:
@@ -539,10 +560,35 @@ def _parse_optional_timestamp(raw_timestamp: str | None) -> datetime | None:
     return datetime.fromisoformat(raw_timestamp.replace("Z", "+00:00"))
 
 
-def _get_json_or_raise(response: requests.Response, description: str) -> dict:
-    if not response.ok:
-        raise RuntimeError(
-            f"Pluggy returned HTTP {response.status_code} when {description}. "
-            f"Response body: '{abbreviate_ids_in(response.text)}'"
+def _get_json_or_raise(
+    response: requests.Response, description: str, can_quote_answer: bool = True
+) -> dict:
+    """
+    Pass `can_quote_answer=False` for a read whose answer carries balances or
+    transactions: the error goes to a public log, and an error body can quote
+    the data it failed on.
+    """
+    if response.ok:
+        return response.json()
+
+    if can_quote_answer:
+        answer = f"Response body: '{abbreviate_ids_in(response.text)}'"
+    else:
+        answer = (
+            f"{_describe_error_reference(response)}. Its full answer is left out "
+            "because this log is public."
         )
-    return response.json()
+    raise RuntimeError(
+        f"Pluggy returned HTTP {response.status_code} when {description}. {answer}"
+    )
+
+
+def _describe_error_reference(response: requests.Response) -> str:
+    """Pluggy's reference for a failed request, which its support traces it by."""
+    try:
+        error_id = str(response.json()["errorId"])
+    except (ValueError, KeyError, TypeError):
+        error_id = ""
+    if not PLUGGY_ID_PATTERN.fullmatch(error_id):
+        return "It gave no error reference"
+    return f"Its error reference is '{error_id}'"
