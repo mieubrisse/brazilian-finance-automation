@@ -1,10 +1,10 @@
 """
-Throwaway read-only probe for KEV-1942, never merged. For the transactions
-Pluggy times at 00-03Z: is that a real evening time, or a placeholder? Some
-descriptions name the day themselves (DD/MM), which settles it. Counts only.
+Throwaway read-only probe for KEV-1942, never merged. Account 2 gives many
+transactions one identical time at 00-03Z. Which time, and which day does it
+mean? Banks post on business days, so the right reading has no weekend. Prints
+times shared by several transactions, and counts.
 """
 
-import re
 import sys
 from collections import Counter
 from datetime import date, datetime, timedelta
@@ -15,45 +15,44 @@ from decouple import config
 
 from my_pluggy import PLUGGY_URL, get_api_key
 
-STATED_DAY = re.compile(r"\b(\d{2})/(\d{2})\b")
-INTEREST = re.compile(r"rend", re.I)
+SAO_PAULO = ZoneInfo("America/Sao_Paulo")
+
+
+def moment_of(raw):
+    return datetime.fromisoformat(raw.replace("Z", "+00:00"))
 
 
 def main():
     key = get_api_key(config("PLUGGY_CLIENT_ID"), config("PLUGGY_CLIENT_SECRET"))
-    headers = {"accept": "application/json", "X-API-KEY": key}
-    for index in range(3):
-        found = requests.get(
-            f"{PLUGGY_URL}transactions",
-            headers=headers,
-            params={
-                "accountId": config(f"ACCOUNT_{index}_PLUGGY_ID"),
-                "from": str(date.today() - timedelta(days=364)),
-                "to": str(date.today()),
-                "pageSize": 500,
-            },
-        ).json()["results"]
-        evening, stated, times = [], Counter(), Counter()
-        for t in found:
-            moment = datetime.fromisoformat(t["date"].replace("Z", "+00:00"))
-            if moment.hour >= 3:
-                continue
-            evening.append(t)
-            times[moment.time()] += 1
-            text = f"{t.get('description')} {t.get('descriptionRaw')}"
-            days = {(int(m), int(d)) for d, m in STATED_DAY.findall(text)}
-            if not days:
-                stated["names no day"] += 1
-                continue
-            local = moment.astimezone(ZoneInfo("America/Sao_Paulo"))
-            is_local = (local.month, local.day) in days
-            is_utc = (moment.month, moment.day) in days
-            stated[f"names Sao Paulo day={is_local}, UTC day={is_utc}"] += 1
-        print(f"=== account {index}: {len(evening)} at 00-03Z")
-        print("  distinct times:", len(times), "| most repeated:", max(times.values(), default=0))
-        print("  interest-like:", sum(bool(INTEREST.search(t["description"])) for t in evening))
-        for name, count in sorted(stated.items()):
-            print(f"  {name}: {count}")
+    found = requests.get(
+        f"{PLUGGY_URL}transactions",
+        headers={"accept": "application/json", "X-API-KEY": key},
+        params={
+            "accountId": config("ACCOUNT_2_PLUGGY_ID"),
+            "from": str(date.today() - timedelta(days=364)),
+            "to": str(date.today()),
+            "pageSize": 500,
+        },
+    ).json()["results"]
+    times = Counter(moment_of(t["date"]).time() for t in found)
+    for shared, count in times.most_common(4):
+        if count < 3:
+            continue
+        group = [t for t in found if moment_of(t["date"]).time() == shared]
+        print(f"=== {shared.isoformat()}Z shared by {count}")
+        print("  interest-like:", sum("REND" in t["description"].upper() for t in group))
+        utc, local, stored = Counter(), Counter(), Counter()
+        for t in group:
+            moment = moment_of(t["date"])
+            created = moment_of(t["createdAt"])
+            utc[moment.strftime("%a")] += 1
+            local[moment.astimezone(SAO_PAULO).strftime("%a")] += 1
+            day = moment.astimezone(SAO_PAULO).date()
+            lag = (created.astimezone(SAO_PAULO).date() - day).days
+            stored[lag if lag < 4 else "4+"] += 1
+        print("  weekdays if UTC day:", dict(utc))
+        print("  weekdays if Sao Paulo day:", dict(local))
+        print("  stored, days after the Sao Paulo day:", dict(stored))
 
 
 try:
