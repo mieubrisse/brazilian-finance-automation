@@ -12,6 +12,7 @@ from my_pluggy import (
     get_staleness_reference_time,
     get_transactions,
 )
+from public_log import describe_error
 from schemas import (
     AccountSyncResult,
     ConnectionHealth,
@@ -132,12 +133,13 @@ def main() -> None:
         except Exception as sync_error:
             # One broken account must not hide the state of the others, so the
             # failure is recorded and reported with everything else at the end.
-            print(f"❌ Sync failed: {sync_error}")
+            description = describe_error(sync_error, "sync the account")
+            print(f"❌ Sync failed: {description}")
             print("")
             problems_by_account_name[name] = [
                 ConnectionProblem(
                     severity=ProblemSeverity.BROKEN,
-                    description=str(sync_error),
+                    description=description,
                 )
             ]
             continue
@@ -275,12 +277,8 @@ def sync_interest(
             ynab_budget_id=account[YNAB_BUDGET_ID_ENVVAR_SUFFIX],
             ynab_account_id=account[YNAB_ID_ENVVAR_SUFFIX],
         )
-    except RuntimeError as error:
-        # Every RuntimeError this repo raises is worded for a public log.
-        description = str(error)
     except Exception as error:
-        # Anything else could quote an amount, so only its kind is named.
-        description = f"Could not enter the month's interest ({type(error).__name__})."
+        description = describe_error(error, "enter the month's interest")
     else:
         print(f"   Interest: {outcome}")
         return []

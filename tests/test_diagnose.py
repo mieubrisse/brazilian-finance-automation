@@ -126,7 +126,7 @@ def test_unreachable_pluggy_is_reported_without_the_id(
     output = capsys.readouterr().out
     # Red, because nothing was diagnosed.
     assert exit_request.value.code == 1
-    assert "Max retries exceeded" in output
+    assert "(ConnectionError)" in output
     assert ITEM_ID not in output
 
 
@@ -222,22 +222,73 @@ def test_item_found_through_an_account_is_masked_before_it_is_used(
     assert ITEM_ID not in after_mask
 
 
-def test_item_id_quoted_by_a_refused_account_lookup_is_abbreviated(
-    monkeypatch, capsys, requests_mock
+ACCOUNT_URL = f"https://api.pluggy.ai/accounts/{ACCOUNT_ID}"
+
+
+@pytest.mark.parametrize(
+    ("url", "status_code"),
+    [
+        (ACCOUNT_URL, 403),
+        (ACCOUNT_URL, 500),
+        # A refused item read (403) is quoted: an item carries no account data.
+        (ITEM_URL, 500),
+        (ACCOUNTS_URL, 403),
+        (ACCOUNTS_URL, 429),
+    ],
+    ids=[
+        "account refused",
+        "account outage",
+        "item outage",
+        "account list refused",
+        "account list rate-limited",
+    ],
+)
+def test_balance_in_an_error_answer_is_not_printed(
+    monkeypatch, capsys, requests_mock, healthy_item, url, status_code
 ):
-    monkeypatch.setenv("ACCOUNT_0_PLUGGY_ID", ACCOUNT_ID)
+    add_configured_account(monkeypatch, requests_mock, 0, ITEM_ID, ACCOUNT_ID)
     requests_mock.get(
-        f"https://api.pluggy.ai/accounts/{ACCOUNT_ID}",
-        status_code=403,
-        json={"message": f"No access to item {ITEM_ID}"},
+        url,
+        status_code=status_code,
+        json={
+            "message": f"Item {ITEM_ID} failed",
+            "errorId": ERROR_REFERENCE,
+            "account": {"balance": 98765.43},
+        },
     )
 
-    with pytest.raises(SystemExit):
-        diagnose.main()
+    output = run_diagnose_whatever_the_exit(capsys)
 
-    output = capsys.readouterr().out
-    assert "No access to item 0f0f0f0f...abcd" in output
+    assert f"HTTP {status_code}. Its error reference is '{ERROR_REFERENCE}'" in output
+    assert "98765" not in output
+    assert "failed" not in output
     assert ITEM_ID not in output
+
+
+@pytest.mark.parametrize("url", [ACCOUNT_URL, ACCOUNTS_URL])
+def test_balance_in_a_corrupt_answer_is_not_printed(
+    monkeypatch, capsys, requests_mock, healthy_item, url
+):
+    add_configured_account(monkeypatch, requests_mock, 0, ITEM_ID, ACCOUNT_ID)
+    requests_mock.get(
+        url,
+        exc=requests.exceptions.ChunkedEncodingError(
+            "InvalidChunkLength(got length b'\"balance\":98765.43', 0 bytes read)"
+        ),
+    )
+
+    output = run_diagnose_whatever_the_exit(capsys)
+
+    assert "(ChunkedEncodingError)" in output
+    assert "98765" not in output
+
+
+def run_diagnose_whatever_the_exit(capsys) -> str:
+    try:
+        diagnose.main()
+    except SystemExit:
+        pass
+    return capsys.readouterr().out
 
 
 @pytest.mark.parametrize(

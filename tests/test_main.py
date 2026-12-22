@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 import main
 import pytest
+import requests
 from freezegun import freeze_time
 
 from tests.fakes import (
@@ -272,3 +273,26 @@ def test_a_ynab_rejection_prints_nothing_of_the_transaction(
     assert "YNAB returned HTTP 401" in printed
     assert "FAKE PRIVATE PERSON" not in printed
     assert "Fake transfer sent" not in printed
+
+
+def test_a_corrupt_pluggy_answer_is_named_but_not_quoted(
+    monkeypatch, capsys, pluggy, requests_mock, ynab_create_transaction
+):
+    configure_account(monkeypatch, 0, "Fake Checking", CHECKING_ACCOUNT_ID)
+    # What `requests` raises for a corrupt body: it quotes part of it.
+    requests_mock.get(
+        f"https://api.pluggy.ai/accounts/{CHECKING_ACCOUNT_ID}",
+        exc=requests.exceptions.ChunkedEncodingError(
+            "InvalidChunkLength(got length b'\"balance\":7654.32', 0 bytes read)"
+        ),
+    )
+
+    exit_code = run_sync()
+
+    captured = capsys.readouterr()
+    printed = captured.out + captured.err
+    description = "Could not sync the account (ChunkedEncodingError)."
+    assert exit_code == 1
+    assert f"Sync failed: {description}" in printed
+    assert f"[BROKEN] {description}" in printed
+    assert "7654" not in printed

@@ -1,5 +1,6 @@
 """
-Keeps Pluggy identifiers out of what this pipeline prints.
+Keeps Pluggy identifiers, and errors nobody here worded, out of what this
+pipeline prints.
 
 This repository is public, so its Action logs are world-readable the moment a
 line is printed, and GitHub hides only the values it knows to be secrets. Item
@@ -45,6 +46,19 @@ def abbreviate_ids_in(text: str) -> str:
     return ID_IN_TEXT_PATTERN.sub(
         lambda match: abbreviate(match.group()), text
     )
+
+
+def describe_error(error: Exception, action: str) -> str:
+    """
+    Says what stopped `action` ("sync the account"), in words safe for this log.
+
+    Every RuntimeError this repo raises is worded for a public log. The text of
+    anything else can quote an amount: `requests` reports a corrupt answer by
+    quoting part of its body. So only its kind is named.
+    """
+    if isinstance(error, RuntimeError):
+        return str(error)
+    return f"Could not {action} ({type(error).__name__})."
 
 
 def mask_in_action_log(identifier: str) -> None:
