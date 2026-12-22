@@ -7,7 +7,7 @@ from datetime import date, datetime, timezone
 
 import pytest
 from freezegun import freeze_time
-from my_pluggy import DEFAULT_LOOKBACK_DAYS, get_transactions
+from my_pluggy import DEFAULT_LOOKBACK_DAYS, get_transactions, normalize_transactions
 from schemas import Transaction, TransactionKind
 from ynab import send_transactions_to_ynab
 
@@ -198,5 +198,31 @@ def test_an_unexpected_ynab_answer_is_not_quoted(requests_mock, response_body):
             budget_id=FAKE_YNAB_BUDGET_ID,
             account_id=FAKE_YNAB_ACCOUNT_ID,
         )
+
+    assert "FAKE PRIVATE PERSON" not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "malformed_field, malformed_value",
+    [
+        ("date", "FAKE PRIVATE PERSON"),
+        ("amount", "FAKE PRIVATE PERSON"),
+        ("type", {"name": "FAKE PRIVATE PERSON"}),
+    ],
+)
+def test_a_malformed_pluggy_transaction_is_not_quoted(malformed_field, malformed_value):
+    # Python's own error text quotes the value it choked on, and this error is
+    # printed to a public Action log.
+    transaction = build_pluggy_transaction(
+        transaction_id="fake-transaction-1",
+        amount=-12.5,
+        transaction_type="DEBIT",
+        description="Fake transfer sent|FAKE PRIVATE PERSON",
+        date=ago(NOW, days=1),
+    )
+    transaction[malformed_field] = malformed_value
+
+    with pytest.raises(RuntimeError, match="transaction 1 of 1") as raised:
+        normalize_transactions([transaction])
 
     assert "FAKE PRIVATE PERSON" not in str(raised.value)
