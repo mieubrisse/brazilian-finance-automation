@@ -213,3 +213,44 @@ def test_deleted_account_fails_the_run_without_hiding_the_others(
     assert "Pluggy has no account with the configured ID" in output
     # The broken card must not stop the healthy checking account syncing.
     assert ynab_create_transaction.call_count == 1
+
+
+def test_a_ynab_rejection_prints_nothing_of_the_transaction(
+    monkeypatch, capsys, pluggy, requests_mock
+):
+    # Everything printed lands in a public Action log.
+    configure_account(monkeypatch, 0, "Fake Checking", CHECKING_ACCOUNT_ID)
+    pluggy.add_account(
+        CHECKING_ACCOUNT_ID,
+        last_updated_at=ago(NOW, hours=10),
+        consent_expires_at=FAR_FUTURE_CONSENT,
+        transactions=[
+            build_pluggy_transaction(
+                transaction_id="fake-transaction-1",
+                amount=-123.45,
+                transaction_type="DEBIT",
+                description="Fake transfer sent|FAKE PRIVATE PERSON",
+                date=ago(NOW, days=1),
+            )
+        ],
+    )
+    requests_mock.post(
+        YNAB_CREATE_TRANSACTION_URL,
+        status_code=401,
+        json={
+            "error": {
+                "id": "401",
+                "name": "unauthorized",
+                "detail": "FAKE PRIVATE PERSON",
+            }
+        },
+    )
+
+    exit_code = run_sync()
+
+    captured = capsys.readouterr()
+    printed = captured.out + captured.err
+    assert exit_code == 1
+    assert "YNAB returned HTTP 401" in printed
+    assert "FAKE PRIVATE PERSON" not in printed
+    assert "Fake transfer sent" not in printed
