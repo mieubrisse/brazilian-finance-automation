@@ -7,7 +7,7 @@ from datetime import date, datetime, timezone
 
 import pytest
 from freezegun import freeze_time
-from my_pluggy import DEFAULT_LOOKBACK_DAYS, get_transactions
+from my_pluggy import DEFAULT_LOOKBACK_DAYS, get_transactions, normalize_transactions
 from schemas import Transaction, TransactionKind
 from ynab import send_transactions_to_ynab
 
@@ -129,3 +129,100 @@ def test_rejected_transaction_fails_loudly(requests_mock):
             budget_id=FAKE_YNAB_BUDGET_ID,
             account_id=FAKE_YNAB_ACCOUNT_ID,
         )
+
+
+def test_rejected_transaction_keeps_the_transaction_out_of_the_error(requests_mock):
+    # The error is printed to a public Action log. For a Pix transfer the payee
+    # is a private person's name, and YNAB's answer can quote the transaction
+    # back, so neither may appear in it.
+    rejected = Transaction(
+        external_id="fake-transaction-2",
+        amount=-12345,
+        description="Fake transfer sent|FAKE PRIVATE PERSON",
+        date=date(2026, 3, 9),
+        kind=TransactionKind.DEBIT,
+        payee="FAKE PRIVATE PERSON",
+    )
+    response_body = (
+        '{"error": {"id": "400", "name": "bad_request", "detail": '
+        '"payee_name FAKE PRIVATE PERSON is invalid"}}'
+    )
+    requests_mock.post(
+        YNAB_CREATE_TRANSACTION_URL,
+        [{"status_code": 201, "json": {}}, {"status_code": 400, "text": response_body}],
+    )
+
+    with pytest.raises(RuntimeError) as raised:
+        send_transactions_to_ynab(
+            transactions=[
+                build_transaction("fake-transaction-1", TransactionKind.DEBIT, 1000),
+                rejected,
+            ],
+            budget_id=FAKE_YNAB_BUDGET_ID,
+            account_id=FAKE_YNAB_ACCOUNT_ID,
+        )
+
+    message = str(raised.value)
+    assert "HTTP 400" in message
+    assert "YNAB error 400 'bad_request'" in message
+    assert "transaction 2 of 2" in message
+    for private_text in [
+        "FAKE PRIVATE PERSON",
+        "Fake transfer sent",
+        response_body,
+        "is invalid",
+        "2026-03-09",
+        "12345",
+        "12.345",
+    ]:
+        assert private_text not in message
+
+
+@pytest.mark.parametrize(
+    "response_body",
+    [
+        "FAKE PRIVATE PERSON",
+        '{"error": {"id": "400", "name": "FAKE PRIVATE PERSON"}}',
+        '{"error": {"id": "FAKE PRIVATE PERSON", "name": "bad_request"}}',
+        '{"unexpected": "FAKE PRIVATE PERSON"}',
+    ],
+)
+def test_an_unexpected_ynab_answer_is_not_quoted(requests_mock, response_body):
+    requests_mock.post(YNAB_CREATE_TRANSACTION_URL, status_code=400, text=response_body)
+
+    with pytest.raises(RuntimeError, match="HTTP 400") as raised:
+        send_transactions_to_ynab(
+            transactions=[
+                build_transaction("fake-transaction-1", TransactionKind.DEBIT, 1000)
+            ],
+            budget_id=FAKE_YNAB_BUDGET_ID,
+            account_id=FAKE_YNAB_ACCOUNT_ID,
+        )
+
+    assert "FAKE PRIVATE PERSON" not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "malformed_field, malformed_value",
+    [
+        ("date", "FAKE PRIVATE PERSON"),
+        ("amount", "FAKE PRIVATE PERSON"),
+        ("type", {"name": "FAKE PRIVATE PERSON"}),
+    ],
+)
+def test_a_malformed_pluggy_transaction_is_not_quoted(malformed_field, malformed_value):
+    # Python's own error text quotes the value it choked on, and this error is
+    # printed to a public Action log.
+    transaction = build_pluggy_transaction(
+        transaction_id="fake-transaction-1",
+        amount=-12.5,
+        transaction_type="DEBIT",
+        description="Fake transfer sent|FAKE PRIVATE PERSON",
+        date=ago(NOW, days=1),
+    )
+    transaction[malformed_field] = malformed_value
+
+    with pytest.raises(RuntimeError, match="transaction 1 of 1") as raised:
+        normalize_transactions([transaction])
+
+    assert "FAKE PRIVATE PERSON" not in str(raised.value)

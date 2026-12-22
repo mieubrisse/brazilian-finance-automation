@@ -259,36 +259,48 @@ def check_connection_health(
 def normalize_transactions(pluggy_transactions) -> list[Transaction]:
     normalized_transactions = []
 
-    for transaction in pluggy_transactions:
-
-        description = transaction["description"].strip()
-        description_parts = description.split("|")
-        payee = None
-        if len(description_parts) >= 2:
-            # The majority of transaction descriptions are like this:
-            # Transferência enviada|JUAN CARLOS
-            payee = description_parts[1]
-        else:
-            # Other times (maybe with autopay?) we get descriptions like this:
-            # VIVO (MÓVEL + COMBOS)
-            payee = description
-
-        new_transaction = Transaction(
-            external_id=transaction["id"],
-            amount=int(
-                transaction["amount"] * 1000
-            ),  # ynab data format ref: https://api.ynab.com/#response-format
-            description=transaction["description"].strip(),
-            date=datetime.fromisoformat(
-                transaction["date"].replace("Z", "+00:00")
-            ).date(),
-            kind=transaction["type"],
-            payee=payee,
-        )
-
-        normalized_transactions.append(new_transaction)
+    for position, transaction in enumerate(pluggy_transactions, start=1):
+        try:
+            normalized_transactions.append(normalize_transaction(transaction))
+        except Exception as error:
+            # The usual error text quotes the offending value: a date, an
+            # amount, a field of the transaction. This repository's Action log
+            # is public, so name only where it failed and what kind of error.
+            raise RuntimeError(
+                f"Could not read transaction {position} of "
+                f"{len(pluggy_transactions)} from Pluggy "
+                f"({type(error).__name__}). Its contents are left out because "
+                "this log is public."
+            ) from None
 
     return normalized_transactions
+
+
+def normalize_transaction(transaction: dict) -> Transaction:
+    description = transaction["description"].strip()
+    description_parts = description.split("|")
+    payee = None
+    if len(description_parts) >= 2:
+        # The majority of transaction descriptions are like this:
+        # Transferência enviada|JUAN CARLOS
+        payee = description_parts[1]
+    else:
+        # Other times (maybe with autopay?) we get descriptions like this:
+        # VIVO (MÓVEL + COMBOS)
+        payee = description
+
+    return Transaction(
+        external_id=transaction["id"],
+        amount=int(
+            transaction["amount"] * 1000
+        ),  # ynab data format ref: https://api.ynab.com/#response-format
+        description=transaction["description"].strip(),
+        date=datetime.fromisoformat(
+            transaction["date"].replace("Z", "+00:00")
+        ).date(),
+        kind=transaction["type"],
+        payee=payee,
+    )
 
 
 def _find_staleness_problems(

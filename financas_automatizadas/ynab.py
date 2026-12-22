@@ -1,3 +1,5 @@
+import re
+
 import requests
 from decouple import config
 
@@ -12,6 +14,11 @@ headers = {"Authorization": "Bearer " + auth_token, "Content-Type": "application
 # send, because this sync re-sends its whole lookback window every day.
 # Spec: https://api.ynab.com/papi/open_api_spec.yaml
 ALREADY_IMPORTED_STATUS_CODE = requests.codes.conflict
+
+# YNAB's error ids and names are fixed codes, such as "400" and "bad_request".
+# Anything else in those fields is kept out of the public log.
+YNAB_ERROR_ID_PATTERN = re.compile(r"\d{3}(\.\d{1,3})?")
+YNAB_ERROR_NAME_PATTERN = re.compile(r"[a-z_]{1,40}")
 
 
 def get_amount(transaction: Transaction) -> int:
@@ -32,7 +39,7 @@ def send_transactions_to_ynab(
     created_count = 0
     already_imported_count = 0
 
-    for transaction in transactions:
+    for position, transaction in enumerate(transactions, start=1):
         amount = get_amount(transaction)
 
         payload = {
@@ -58,10 +65,7 @@ def send_transactions_to_ynab(
 
         if not response.ok:
             raise RuntimeError(
-                f"YNAB returned HTTP {response.status_code} when creating the "
-                f"transaction dated '{transaction.date}' for payee "
-                f"'{transaction.payee}' in account '{account_id}'. "
-                f"Response body: '{response.text}'"
+                describe_rejection(response, position, len(transactions))
             )
 
         created_count += 1
@@ -70,3 +74,40 @@ def send_transactions_to_ynab(
         created_count=created_count,
         already_imported_count=already_imported_count,
     )
+
+
+def describe_rejection(
+    response: requests.Response, position: int, transaction_count: int
+) -> str:
+    """
+    Says why YNAB refused a transaction, in words safe for a public log.
+
+    The repository is public, so its Action logs are world-readable. That rules
+    out the transaction itself (payee, memo, date, amount: for a Pix transfer
+    the payee is a private person's name) and YNAB's raw response body, which
+    can quote it back. What is left is enough to diagnose: the HTTP status,
+    YNAB's error code, and which transaction in the batch it was.
+    """
+    return (
+        f"YNAB returned HTTP {response.status_code} "
+        f"({describe_ynab_error(response)}) when creating transaction "
+        f"{position} of {transaction_count} in this account. The transaction "
+        "and YNAB's full answer are left out because this log is public."
+    )
+
+
+def describe_ynab_error(response: requests.Response) -> str:
+    try:
+        error = response.json()["error"]
+        error_id = str(error["id"])
+        error_name = str(error["name"])
+    except (ValueError, KeyError, TypeError):
+        return "no YNAB error code in the response"
+
+    if not (
+        YNAB_ERROR_ID_PATTERN.fullmatch(error_id)
+        and YNAB_ERROR_NAME_PATTERN.fullmatch(error_name)
+    ):
+        return "YNAB error code not in the expected form"
+
+    return f"YNAB error {error_id} '{error_name}'"
