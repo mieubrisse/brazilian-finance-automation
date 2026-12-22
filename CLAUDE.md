@@ -40,13 +40,19 @@ holding that account's Pluggy account id.
 Two things that lie to you
 --------------------------
 
-Both of these produced a ten-week outage (2026-07-10 to 2026-09-19) in which no
+Both of these hid a ten-week outage (2026-07-10 to 2026-09-19) in which no
 transaction reached YNAB and nothing anywhere reported a problem.
 
 **1. A successful Action run does not mean transactions were imported.** Asking
-Pluggy for transactions belonging to an account id that no longer exists returns
-an empty list and HTTP 200, which is indistinguishable from a quiet week. The
-run exits zero and goes green.
+Pluggy for transactions belonging to an account id it cannot resolve, for
+whatever reason, returns an empty list and HTTP 200, which is indistinguishable
+from a quiet week. A run that checks nothing more exits zero and goes green.
+
+In that outage the ids themselves were fine: a bug at Pluggy stopped them
+resolving, and once Pluggy fixed it the same ids worked again. So an id that
+stops resolving is not proof it is dead. Reconnecting a bank mints new account
+ids and voids `import_id` duplicate protection (see the duplicates section),
+which is a real cost paid for nothing when the fault is Pluggy's.
 
 The sync now checks the health of the connection itself and exits non-zero when
 an account id no longer resolves, so a green run means more than it used to —
@@ -113,7 +119,7 @@ Diagnosing
 Start with what the runs actually printed, not whether they passed:
 
 ```
-gh run list -R mieubrisse/brazilian-finance-automation --limit 10
+gh run list -R mieubrisse/brazilian-finance-automation --workflow sync-to-ynab.yml --limit 10
 gh run view <run-id> -R mieubrisse/brazilian-finance-automation --log
 ```
 
