@@ -226,7 +226,9 @@ def test_deleted_account_fails_the_run_without_hiding_the_others(
 
     output = capsys.readouterr().out
     assert exit_code == 1
-    assert "Pluggy has no account with the configured ID" in output
+    assert "Pluggy cannot find the account with the configured ID" in output
+    # The closing advice must not undo the error's own (KEV-1912).
+    assert "usually by reconnecting" not in output
     # The broken card must not stop the healthy checking account syncing.
     assert ynab_create_transaction.call_count == 1
 

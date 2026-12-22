@@ -266,9 +266,10 @@ def report_problems_and_exit(problems_by_account_name: dict) -> None:
         print("")
 
     print(
-        "Fix the problems above (usually by reconnecting the bank at "
-        "https://dashboard.pluggy.ai), then re-run this workflow to confirm the "
-        "sync is healthy again."
+        "Fix the problems above, then re-run this workflow to confirm the sync "
+        "is healthy again. If a fix seems to need the bank reconnected at "
+        "https://dashboard.pluggy.ai, rule out a fault at Pluggy first: "
+        "reconnecting voids duplicate protection (see CLAUDE.md)."
     )
 
     if is_anything_broken:

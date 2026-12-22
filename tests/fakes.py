@@ -70,7 +70,7 @@ class FakePluggy:
         )
 
     def add_deleted_account(self, account_id: str) -> None:
-        """An account id that no longer resolves, as after a reconnect."""
+        """An account id that no longer resolves: a reconnect, or a Pluggy fault."""
         self._requests_mock.get(
             f"{my_pluggy.PLUGGY_URL}accounts/{account_id}",
             status_code=404,
