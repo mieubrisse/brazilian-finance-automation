@@ -1,4 +1,5 @@
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 
 import requests
 from decouple import config
@@ -20,6 +21,9 @@ DEFAULT_LOOKBACK_DAYS = 6
 # Pluggy's maximum, and its default. `get_transactions` reads one page only, so
 # this is also the most transactions one window can hold.
 TRANSACTION_PAGE_SIZE = 500
+
+# YNAB's unit for amounts: https://api.ynab.com/#formats
+MILLIUNITS_PER_CURRENCY_UNIT = 1000
 
 # A connection that has not refreshed in this long has stopped feeding us data.
 # Staleness is measured up to the run's SCHEDULED time, not to when GitHub got
@@ -273,6 +277,13 @@ def normalize_transactions(pluggy_transactions) -> list[Transaction]:
     return normalized_transactions
 
 
+def convert_to_milliunits(amount: float) -> int:
+    # Pluggy's amount arrives as a float, and most cent values have no exact
+    # float: 2.01 * 1000 is 2009.9999999999998. Going through the number's
+    # printed form keeps the arithmetic exact.
+    return round(Decimal(str(amount)) * MILLIUNITS_PER_CURRENCY_UNIT)
+
+
 def normalize_transaction(transaction: dict) -> Transaction:
     description = transaction["description"].strip()
     description_parts = description.split("|")
@@ -288,9 +299,7 @@ def normalize_transaction(transaction: dict) -> Transaction:
 
     return Transaction(
         external_id=transaction["id"],
-        amount=int(
-            transaction["amount"] * 1000
-        ),  # ynab data format ref: https://api.ynab.com/#response-format
+        amount=convert_to_milliunits(transaction["amount"]),
         description=transaction["description"].strip(),
         date=datetime.fromisoformat(
             transaction["date"].replace("Z", "+00:00")

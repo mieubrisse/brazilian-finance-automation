@@ -103,6 +103,74 @@ def test_every_transaction_carries_its_pluggy_id_as_the_import_id(requests_mock)
     assert result.already_imported_count == 0
 
 
+@pytest.mark.parametrize(
+    "pluggy_amount, expected_milliunits",
+    [
+        # Each of these lost a milliunit when the float product was truncated.
+        (2.01, 2010),
+        (-2.01, -2010),
+        (16.06, 16060),
+        (-1024.07, -1024070),
+        # Pluggy sends a whole amount as a JSON integer.
+        (100, 100000),
+        (0, 0),
+    ],
+)
+def test_pluggy_amounts_convert_to_exact_milliunits(pluggy_amount, expected_milliunits):
+    [transaction] = normalize_transactions(
+        [
+            build_pluggy_transaction(
+                transaction_id="fake-transaction-1",
+                amount=pluggy_amount,
+                transaction_type="DEBIT",
+                description="Fake purchase|FAKE MERCHANT",
+                date=ago(NOW, days=1),
+            )
+        ]
+    )
+
+    assert transaction.amount == expected_milliunits
+
+
+def test_a_corrected_amount_does_not_make_an_imported_transaction_look_new(
+    requests_mock,
+):
+    # Transactions imported before amounts were rounded can sit in YNAB one
+    # milliunit off. YNAB recognises a repeat by import_id alone, so the amount
+    # must never find its way into it, or each of those would be duplicated.
+    imported_before_rounding = {"fake-transaction-1": -2009}
+
+    def answer_like_ynab(request, context):
+        sent = request.json()["transaction"]
+        is_repeat = sent["import_id"] in imported_before_rounding
+        context.status_code = 409 if is_repeat else 201
+        return {}
+
+    create_mock = requests_mock.post(YNAB_CREATE_TRANSACTION_URL, json=answer_like_ynab)
+
+    result = send_transactions_to_ynab(
+        transactions=normalize_transactions(
+            [
+                build_pluggy_transaction(
+                    transaction_id=transaction_id,
+                    amount=-2.01,
+                    transaction_type="DEBIT",
+                    description="Fake purchase|FAKE MERCHANT",
+                    date=ago(NOW, days=1),
+                )
+                for transaction_id in ["fake-transaction-1", "fake-transaction-2"]
+            ]
+        ),
+        budget_id=FAKE_YNAB_BUDGET_ID,
+        account_id=FAKE_YNAB_ACCOUNT_ID,
+    )
+
+    sent = [request.json()["transaction"] for request in create_mock.request_history]
+    assert [transaction["amount"] for transaction in sent] == [-2010, -2010]
+    assert result.already_imported_count == 1
+    assert result.created_count == 1
+
+
 def test_already_imported_transactions_are_counted_not_created(requests_mock):
     requests_mock.post(YNAB_CREATE_TRANSACTION_URL, status_code=409, json={})
 
