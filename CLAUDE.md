@@ -2,7 +2,7 @@ Brazilian finance automation
 ============================
 
 This repo carries Brazilian bank transactions into YNAB. A scheduled GitHub
-Action runs `financas_automatizadas/main.py` once a day, which pulls a short
+Action runs `financas_automatizadas/main.py` once a day, which pulls a
 trailing window of transactions from Pluggy and posts them to the YNAB API.
 
 Setup instructions live in `README.md`. This file covers how the pieces relate
@@ -111,8 +111,9 @@ the next update moves it to `LOGIN_ERROR` / `USER_AUTHORIZATION_EXPIRED`.
 **Renewing the authorization takes Kevin; no API call can renew it.** He repeats
 the connect flow in the dashboard with the MeuPluggy connector. The guide warns
 not to assume the data stays on the same Item afterwards: if the configured
-account ids stop resolving, update the `ACCOUNT_<n>_PLUGGY_ID` secrets and treat
-`import_id` duplicate protection as gone (see the duplicates section).
+account ids stop resolving, `import_id` duplicate protection is gone, and the
+`ACCOUNT_<n>_PLUGGY_ID` secrets are updated only after each account's
+`ACCOUNT_<n>_IMPORT_SINCE` is set (see the duplicates section).
 
 Diagnosing
 ----------
@@ -165,9 +166,10 @@ gh secret delete DIAGNOSE_ITEM_IDS -R mieubrisse/brazilian-finance-automation
 Backfilling a gap
 -----------------
 
-The sync only ever asks for a short trailing window. Anything that fell outside
-that window while the pipeline was broken **will never arrive on its own**.
-Fixing the pipeline fixes the future, not the gap.
+The sync only ever asks for a trailing window, 14 days by default
+(`DEFAULT_LOOKBACK_DAYS` in `my_pluggy.py`). Anything that fell outside that
+window while the pipeline was broken **will never arrive on its own**. Fixing
+the pipeline fixes the future, not the gap.
 
 To backfill, dispatch the normal sync with a wider lookback:
 
@@ -178,7 +180,11 @@ gh workflow run sync-to-ynab.yml \
   -f lookback_days=<days>
 ```
 
-A blank input means the 6-day default, which is what scheduled runs use.
+A blank input means the 14-day default, which is what scheduled runs use.
+Kevin set that number on 2026-12-23 (Linear KEV-1805): Pluggy can store a day a
+week or more after its date, and under the earlier 6-day default a day
+re-collected in October 2026 arrived after the window had passed it and never
+reached YNAB.
 
 **A wide window spends no Open Finance allowance and may be repeated.** The sync
 never creates or updates an Item. It only reads what Pluggy has already stored:
@@ -201,25 +207,30 @@ said in the same message that their routine collection reaches back only about
 creation and every 7 days". Which holds in practice has not been observed. So
 days a connection stayed frozen for longer than a week may not be in Pluggy's
 store yet, and no window finds a day that is not there. Such a day may still
-turn up within about a week; ask Pluggy for any that does not, and run the wide
-window once it is in.
+turn up within about a week, and the scheduled runs then import it by
+themselves while it is no more than 14 days old. Ask Pluggy for any that does
+not turn up, and run the wide window for a day that came in older than that.
 
 How wide to make the window depends on whether a bank was reconnected since the
 gap began:
 
 - **Never reconnected:** wide enough to cover the gap comfortably. `import_id`
   makes the overlap harmless.
-- **Reconnected:** start after the last transaction already in the budget.
-  Anything older that the budget already holds is duplicated, as the next
-  section explains.
+- **Reconnected:** check that `ACCOUNT_<n>_IMPORT_SINCE` is set for each of
+  the bank's accounts, as "Duplicates, and when protection disappears" below
+  describes. Nothing dated before it is sent, however wide the window. So a gap
+  from before that date cannot be backfilled; enter it by hand from the bank.
+  Without the variable, everything in the window that the budget already holds
+  is duplicated.
 
-Two things do bound a wide window. `get_transactions` reads one page of 500
-transactions per account, and fails that account's sync if the window holds
-more. And the sync makes one YNAB request per transaction, repeats included,
-while YNAB allows an access token 200 requests in any hour
-([YNAB API](https://api.ynab.com/), "Rate Limiting"). A window holding more
-than that across all accounts fails partway with HTTP 429, and repeating the
-run does not finish it, because every run re-sends the window from its start.
+Two things do bound a window, the daily one included. `get_transactions` reads
+one page of 500 transactions per account, and fails that account's sync if the
+window holds more. And the sync makes one YNAB request per transaction it
+sends, repeats included, while YNAB allows an access token 200 requests in any
+hour ([YNAB API](https://api.ynab.com/), "Rate Limiting"). A window sending
+more than that across all accounts fails partway with HTTP 429, and repeating
+the run does not finish it, because every run re-sends the window from its
+start.
 
 Nubank's interest
 -----------------
@@ -257,9 +268,34 @@ with `409 Conflict` rather than creating it. The sync treats 409 as
 
 **That protection is tied to the Pluggy connection.** A remade connection
 re-issues every transaction under a new id, so after reconnecting, re-importing
-dates already present in YNAB will genuinely duplicate them. Bound any backfill
-to start after the last transaction already in the budget and reconcile the
-boundary by date and amount rather than trusting `import_id`. Allow a day's
+dates already present in YNAB will genuinely duplicate them. The first
+scheduled run with the new account id would do exactly that to its whole
+14-day window. `lookback_days` cannot prevent it: it narrows one dispatched run,
+and the next morning's scheduled run uses the default again.
+
+What bounds it is `ACCOUNT_<n>_IMPORT_SINCE`, an optional repository variable
+per account holding a day written `YYYY-MM-DD`. Nothing dated before that day
+is sent to YNAB, by scheduled runs and backfills alike. A value that cannot be
+read stops the run before anything is sent. So after a genuine reconnect the
+order is:
+
+1. Reconnect the bank in the dashboard.
+2. For each account of that connection, set the variable to the day after the
+   account's last transaction already in YNAB. One connection can hold several
+   accounts, and each has its own last transaction.
+3. Only then update the `ACCOUNT_<n>_PLUGGY_ID` secrets.
+
+```
+gh variable set ACCOUNT_<n>_IMPORT_SINCE -R mieubrisse/brazilian-finance-automation --body <YYYY-MM-DD>
+```
+
+There is no race in taking these one at a time: while a secret still holds the
+old id, that account's sync fails with a 404 and sends nothing. The variable
+can stay set afterwards; it does no harm.
+
+The date leaves out any transaction from that last day or earlier that YNAB did
+not yet hold. Reconcile the boundary against the bank by date and amount rather
+than trusting `import_id`, and enter a missing one by hand. Allow a day's
 difference there: a transaction made from 21:00 on in São Paulo and imported
 before 2026-12-23 kept its UTC day, so it sits one day later in YNAB than the
 sync dates it now (Linear KEV-1942).
