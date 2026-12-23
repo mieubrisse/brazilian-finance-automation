@@ -203,8 +203,8 @@ def describe_item(item_id: str, api_key: str) -> None:
     if not item_response.ok:
         print(
             f"❌ These credentials CANNOT see this item: HTTP "
-            f"{item_response.status_code} -- "
-            f"{abbreviate_ids_in(item_response.text)}"
+            f"{item_response.status_code}. "
+            f"{describe_without_quoting(item_response)}"
         )
         print("")
         return
