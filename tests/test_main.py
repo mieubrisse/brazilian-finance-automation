@@ -10,6 +10,7 @@ import main
 import pytest
 import requests
 from freezegun import freeze_time
+from my_pluggy import DEFAULT_LOOKBACK_DAYS
 
 from tests.fakes import (
     FAKE_YNAB_ACCOUNT_ID,
@@ -92,7 +93,8 @@ def test_healthy_connection_syncs_and_exits_zero(
 
 
 @pytest.mark.parametrize(
-    ("lookback_days", "is_backfill_note_expected"), [("", False), ("14", True)]
+    ("lookback_days", "is_backfill_note_expected"),
+    [("", False), (str(DEFAULT_LOOKBACK_DAYS + 1), True)],
 )
 def test_only_a_wider_window_prints_the_backfill_note(
     monkeypatch, capsys, lookback_days, is_backfill_note_expected
@@ -105,6 +107,90 @@ def test_only_a_wider_window_prints_the_backfill_note(
     assert ("BACKFILL" in output) == is_backfill_note_expected
     # KEV-153: the note used to say a wide window spends a scarce bank request.
     assert ("spends no Open Finance allowance" in output) == is_backfill_note_expected
+
+
+def test_a_scheduled_run_asks_for_the_last_two_weeks(
+    monkeypatch, capsys, pluggy, ynab_create_transaction, requests_mock
+):
+    # What GitHub passes on a scheduled run, where the input does not exist.
+    monkeypatch.setenv("LOOKBACK_DAYS", "")
+    monkeypatch.setenv("SCHEDULED_CRON", "0 6 * * *")
+    configure_account(monkeypatch, 0, "Fake Checking", CHECKING_ACCOUNT_ID)
+    pluggy.add_account(
+        CHECKING_ACCOUNT_ID,
+        last_updated_at=ago(NOW, hours=10),
+        consent_expires_at=FAR_FUTURE_CONSENT,
+    )
+
+    exit_code = run_sync()
+
+    [transactions_request] = [
+        request
+        for request in requests_mock.request_history
+        if request.path == "/transactions"
+    ]
+    assert exit_code == 0
+    assert "Looking back 14 days." in capsys.readouterr().out
+    assert transactions_request.qs["from"] == ["2026-02-24"]
+    assert transactions_request.qs["to"] == ["2026-03-10"]
+
+
+def test_after_a_reconnect_nothing_before_the_import_date_is_sent(
+    monkeypatch, capsys, pluggy, ynab_create_transaction
+):
+    # A reconnected bank re-issues every id, so YNAB would take each of the
+    # older ones as new (KEV-1805).
+    configure_account(monkeypatch, 0, "Fake Checking", CHECKING_ACCOUNT_ID)
+    monkeypatch.setenv("ACCOUNT_0_IMPORT_SINCE", "2026-03-08")
+    transaction_times = {
+        "fake-well-before": datetime(2026, 3, 1, 15, 0, tzinfo=timezone.utc),
+        # 22:30 on 7 March in São Paulo, though already 8 March in UTC.
+        "fake-evening-before": datetime(2026, 3, 8, 1, 30, tzinfo=timezone.utc),
+        "fake-on-the-day": datetime(2026, 3, 8, 15, 0, tzinfo=timezone.utc),
+        "fake-after": datetime(2026, 3, 9, 15, 0, tzinfo=timezone.utc),
+    }
+    pluggy.add_account(
+        CHECKING_ACCOUNT_ID,
+        last_updated_at=ago(NOW, hours=10),
+        consent_expires_at=FAR_FUTURE_CONSENT,
+        transactions=[
+            build_pluggy_transaction(
+                transaction_id=transaction_id,
+                amount=-12.5,
+                transaction_type="DEBIT",
+                description="Fake purchase|FAKE MERCHANT",
+                date=transaction_time,
+            )
+            for transaction_id, transaction_time in transaction_times.items()
+        ],
+    )
+
+    exit_code = run_sync()
+
+    sent_ids = [
+        request.json()["transaction"]["import_id"]
+        for request in ynab_create_transaction.request_history
+    ]
+    output = capsys.readouterr().out
+    assert exit_code == 0
+    assert sent_ids == ["fake-on-the-day", "fake-after"]
+    assert "Importing from 2026-03-08 on: 2 older transactions left out" in output
+
+
+def test_an_unreadable_import_date_stops_the_run_before_anything_is_sent(
+    monkeypatch, capsys, pluggy, ynab_create_transaction
+):
+    configure_account(monkeypatch, 0, "Fake Checking", CHECKING_ACCOUNT_ID)
+    monkeypatch.setenv("ACCOUNT_0_IMPORT_SINCE", "08/03/2026")
+
+    exit_code = run_sync()
+
+    assert exit_code == 1
+    assert (
+        "ACCOUNT_0_IMPORT_SINCE must be a day written YYYY-MM-DD"
+        in capsys.readouterr().out
+    )
+    assert ynab_create_transaction.call_count == 0
 
 
 def test_stale_connection_fails_the_run(

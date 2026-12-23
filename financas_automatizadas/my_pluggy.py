@@ -23,9 +23,9 @@ BANK_TIME_ZONE = ZoneInfo("America/Sao_Paulo")
 # from the bank, not on us reading Pluggy, so no window set here can use it up.
 # See "Backfilling a gap" in CLAUDE.md.
 #
-# Pluggy can store a day more than 6 days after its date, and the daily run then
-# never sees it. Widening this is tracked in Linear KEV-1805.
-DEFAULT_LOOKBACK_DAYS = 6
+# Two weeks, because Pluggy can store a day a week or more after its date, and a
+# day that lands outside the window never reaches YNAB (Linear KEV-1805).
+DEFAULT_LOOKBACK_DAYS = 14
 
 # Pluggy's maximum, and its default. `get_transactions` reads one page only, so
 # this is also the most transactions one window can hold.
@@ -87,9 +87,10 @@ CONSENT_RENEWAL_INSTRUCTIONS = (
     "Renewing takes a person: at https://dashboard.pluggy.ai open Applications "
     "-> this application -> Demo -> Connect Account, choose MeuPluggy (not the "
     "bank) and sign in. Afterwards check whether the configured account ids "
-    "still resolve; if the data moved to a new item, update the matching "
-    "ACCOUNT_<n>_PLUGGY_ID repository secrets and treat import_id duplicate "
-    "protection as gone (see CLAUDE.md)."
+    "still resolve; if the data moved to a new item, import_id duplicate "
+    "protection is gone, so set the matching ACCOUNT_<n>_IMPORT_SINCE "
+    "repository variables before updating the ACCOUNT_<n>_PLUGGY_ID secrets "
+    "(see CLAUDE.md)."
 )
 
 
@@ -132,9 +133,9 @@ def get_lookback_days() -> int:
 
     Override with the LOOKBACK_DAYS environment variable to backfill a gap. A
     wide window spends no Open Finance allowance and can be repeated, because
-    this only reads what Pluggy has already stored. What makes one risky is a
-    reconnected bank, which voids YNAB's duplicate protection: see "Duplicates,
-    and when protection disappears" in CLAUDE.md.
+    this only reads what Pluggy has already stored. What makes any window risky
+    is a reconnected bank, which voids YNAB's duplicate protection:
+    ACCOUNT_<n>_IMPORT_SINCE bounds that, see `sync_account` in main.py.
     """
     # Read as a string and check for emptiness before casting. A GitHub Actions
     # workflow with an optional input sets the variable to "" on a scheduled run
@@ -510,10 +511,13 @@ def _fetch_account(account_id: str, api_key: str) -> dict:
             "and voids import_id duplicate protection (see CLAUDE.md). If "
             "nobody deleted or reconnected the bank, ask Pluggy support first. "
             "If the connection really is gone, reconnect the bank at "
-            "https://dashboard.pluggy.ai AND THEN update the matching "
-            "ACCOUNT_<n>_PLUGGY_ID repository secret -- reconnecting on its own "
-            "will NOT fix this. If it was already reconnected, only the secret "
-            "needs updating."
+            "https://dashboard.pluggy.ai, THEN set the matching "
+            "ACCOUNT_<n>_IMPORT_SINCE repository variable to the day after the "
+            "account's last transaction in YNAB, AND ONLY THEN update the "
+            "matching ACCOUNT_<n>_PLUGGY_ID repository secret -- reconnecting "
+            "on its own will NOT fix this, and a new ID without the date "
+            "duplicates what YNAB already holds. If it was already "
+            "reconnected, only the date and the secret are left to do."
         )
 
     return _get_json_or_raise(response, f"fetching account '{account_id}'")

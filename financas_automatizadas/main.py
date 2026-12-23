@@ -37,6 +37,10 @@ ACCT_ENVVAR_SUFFIXES = [
 # enter, for an account whose bank feed leaves interest out. See interest.py.
 INTEREST_SINCE_ENVVAR_SUFFIX = "INTEREST_SINCE"
 
+# Optional: the first day (YYYY-MM-DD) to import, for an account whose bank was
+# reconnected. See `sync_account`.
+IMPORT_SINCE_ENVVAR_SUFFIX = "IMPORT_SINCE"
+
 def get_bank_accounts_from_env():
     """
     Parses the user's provided envvars into bank accounts, ensuring that we have
@@ -76,8 +80,15 @@ def get_bank_accounts_from_env():
         if missing_info:
             sys.exit(1)
 
-        suffix_to_value[INTEREST_SINCE_ENVVAR_SUFFIX] = get_first_interest_month(
-            f"ACCOUNT_{idx}_{INTEREST_SINCE_ENVVAR_SUFFIX}"
+        suffix_to_value[INTEREST_SINCE_ENVVAR_SUFFIX] = get_optional_date(
+            f"ACCOUNT_{idx}_{INTEREST_SINCE_ENVVAR_SUFFIX}",
+            date_format="%Y-%m",
+            expected_form="a month written YYYY-MM",
+        )
+        suffix_to_value[IMPORT_SINCE_ENVVAR_SUFFIX] = get_optional_date(
+            f"ACCOUNT_{idx}_{IMPORT_SINCE_ENVVAR_SUFFIX}",
+            date_format="%Y-%m-%d",
+            expected_form="a day written YYYY-MM-DD",
         )
 
         bank_accounts.append(suffix_to_value)
@@ -85,14 +96,18 @@ def get_bank_accounts_from_env():
 
     return bank_accounts
 
-def get_first_interest_month(envvar: str) -> date | None:
-    raw_month = str(config(envvar, default="")).strip()
-    if not raw_month:
+def get_optional_date(
+    envvar: str, date_format: str, expected_form: str
+) -> date | None:
+    # Empty rather than unset when the workflow passes a repository variable
+    # that does not exist.
+    raw_date = str(config(envvar, default="")).strip()
+    if not raw_date:
         return None
     try:
-        return datetime.strptime(raw_month, "%Y-%m").date()
+        return datetime.strptime(raw_date, date_format).date()
     except ValueError:
-        print(f"Error: {envvar} must be a month written YYYY-MM")
+        print(f"Error: {envvar} must be {expected_form}")
         sys.exit(1)
 
 def main() -> None:
@@ -129,6 +144,7 @@ def main() -> None:
                 ynab_account_id=account[YNAB_ID_ENVVAR_SUFFIX],
                 pluggy_api_key=pluggy_api_key,
                 staleness_reference_time=staleness_reference_time,
+                import_since=account[IMPORT_SINCE_ENVVAR_SUFFIX],
             )
         except Exception as sync_error:
             # One broken account must not hide the state of the others, so the
@@ -201,7 +217,8 @@ def announce_window() -> None:
     A wide window spends no bank allowance: it re-reads what Pluggy has already
     stored. The two things worth knowing before running one are that it cannot
     recover a day Pluggy never collected, and that after a bank is reconnected
-    it duplicates whatever it covers that was imported before.
+    it duplicates whatever it covers that was imported before, unless
+    ACCOUNT_<n>_IMPORT_SINCE bounds it.
     """
     lookback_days = get_lookback_days()
     print(f"Looking back {lookback_days} days.")
@@ -217,7 +234,7 @@ def announce_window() -> None:
         "Pluggy never collected from the bank will not appear, however wide the "
         "window. If a bank was reconnected, YNAB does not recognise what was "
         "imported before that, so a window reaching back over it creates "
-        "duplicates."
+        "duplicates unless ACCOUNT_<n>_IMPORT_SINCE is set for its accounts."
     )
     print("")
 
@@ -228,7 +245,16 @@ def sync_account(
     ynab_account_id: str,
     pluggy_api_key: str,
     staleness_reference_time: datetime,
+    import_since: date | None = None,
 ) -> tuple[ConnectionHealth, AccountSyncResult]:
+    """
+    Sends the account's transactions in the lookback window to YNAB.
+
+    Nothing dated before `import_since` is sent. A reconnected bank re-issues
+    every transaction under a new id, so YNAB no longer recognises the ones it
+    already holds, and without this bound the first run afterwards would
+    duplicate the whole window (Linear KEV-1805).
+    """
     # The health of the bank connection is checked separately from the
     # transactions themselves, because Pluggy happily returns an empty
     # transaction list for a connection that has been dead for months.
@@ -242,6 +268,19 @@ def sync_account(
         account_id=pluggy_account_id,
         api_key=pluggy_api_key,
     )
+    if import_since is not None:
+        # Judged by the date YNAB would show rather than by the window asked of
+        # Pluggy, whose days are UTC: an evening's transaction would slip in.
+        fetched_count = len(transactions)
+        transactions = [
+            transaction
+            for transaction in transactions
+            if transaction.date >= import_since
+        ]
+        print(
+            f"   Importing from {import_since.isoformat()} on: "
+            f"{fetched_count - len(transactions)} older transactions left out"
+        )
 
     result = ynab.send_transactions_to_ynab(
         transactions=transactions,
@@ -334,16 +373,17 @@ def report_problems_and_exit(problems_by_account_name: dict) -> None:
         "Fix the problems above, then re-run this workflow to confirm the sync "
         "is healthy again. If a fix seems to need the bank reconnected at "
         "https://dashboard.pluggy.ai, rule out a fault at Pluggy first: "
-        "reconnecting voids duplicate protection (see CLAUDE.md)."
+        "reconnecting voids duplicate protection, so ACCOUNT_<n>_IMPORT_SINCE "
+        "has to be set before the new account ID is (see CLAUDE.md)."
     )
 
     if is_anything_broken:
         print("")
         print(
             f"NOTE: this sync only looks back {get_lookback_days()} days, so "
-            "anything missed while it was broken will NOT arrive on its own and "
-            "needs a deliberate backfill -- re-run with LOOKBACK_DAYS set wide "
-            "enough to cover the gap."
+            "anything missed that is older than that will NOT arrive on its own "
+            "and needs a deliberate backfill -- re-run with LOOKBACK_DAYS set "
+            "wide enough to cover the gap."
         )
 
     sys.exit(1)
