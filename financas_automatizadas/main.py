@@ -1,10 +1,11 @@
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from decouple import config
 
 import ynab
 from interest import enter_interest
 from my_pluggy import (
+    BANK_TIME_ZONE,
     DEFAULT_LOOKBACK_DAYS,
     check_connection_health,
     get_api_key,
@@ -85,10 +86,8 @@ def get_bank_accounts_from_env():
             date_format="%Y-%m",
             expected_form="a month written YYYY-MM",
         )
-        suffix_to_value[IMPORT_SINCE_ENVVAR_SUFFIX] = get_optional_date(
-            f"ACCOUNT_{idx}_{IMPORT_SINCE_ENVVAR_SUFFIX}",
-            date_format="%Y-%m-%d",
-            expected_form="a day written YYYY-MM-DD",
+        suffix_to_value[IMPORT_SINCE_ENVVAR_SUFFIX] = get_import_since(
+            f"ACCOUNT_{idx}_{IMPORT_SINCE_ENVVAR_SUFFIX}"
         )
 
         bank_accounts.append(suffix_to_value)
@@ -109,6 +108,20 @@ def get_optional_date(
     except ValueError:
         print(f"Error: {envvar} must be {expected_form}")
         sys.exit(1)
+
+def get_import_since(envvar: str) -> date | None:
+    import_since = get_optional_date(
+        envvar,
+        date_format="%Y-%m-%d",
+        expected_form="a day written YYYY-MM-DD",
+    )
+    # Tomorrow is a real value: the day after a transaction made today. Anything
+    # later is a typo that would leave every transaction out of a green run.
+    tomorrow = datetime.now(BANK_TIME_ZONE).date() + timedelta(days=1)
+    if import_since is not None and import_since > tomorrow:
+        print(f"Error: {envvar} is in the future, so nothing would be imported")
+        sys.exit(1)
+    return import_since
 
 def main() -> None:
     staleness_reference_time = get_staleness_reference_time()
@@ -234,7 +247,8 @@ def announce_window() -> None:
         "Pluggy never collected from the bank will not appear, however wide the "
         "window. If a bank was reconnected, YNAB does not recognise what was "
         "imported before that, so a window reaching back over it creates "
-        "duplicates unless ACCOUNT_<n>_IMPORT_SINCE is set for its accounts."
+        "duplicates unless ACCOUNT_<n>_IMPORT_SINCE was set for its accounts at "
+        "that reconnect. A date left from an earlier one protects nothing."
     )
     print("")
 

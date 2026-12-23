@@ -5,6 +5,7 @@ that produces a notification. A problem printed under a zero exit is never seen.
 """
 
 from datetime import datetime, timezone
+from pathlib import Path
 
 import main
 import pytest
@@ -54,9 +55,9 @@ def configure_account(
     monkeypatch.setenv(f"ACCOUNT_{index}_YNAB_ID", FAKE_YNAB_ACCOUNT_ID)
 
 
-def run_sync() -> int:
+def run_sync(now: datetime = NOW) -> int:
     """Runs the sync and returns the exit code the workflow would see."""
-    with freeze_time(NOW):
+    with freeze_time(now):
         try:
             main.main()
         except SystemExit as exit_request:
@@ -177,20 +178,54 @@ def test_after_a_reconnect_nothing_before_the_import_date_is_sent(
     assert "Importing from 2026-03-08 on: 2 older transactions left out" in output
 
 
-def test_an_unreadable_import_date_stops_the_run_before_anything_is_sent(
-    monkeypatch, capsys, pluggy, ynab_create_transaction
+@pytest.mark.parametrize(
+    ("import_since", "expected_error"),
+    [
+        ("08/03/2026", "ACCOUNT_0_IMPORT_SINCE must be a day written YYYY-MM-DD"),
+        # A wrong year would leave everything out of a green run.
+        ("2027-03-08", "ACCOUNT_0_IMPORT_SINCE is in the future"),
+    ],
+)
+def test_a_wrong_import_date_stops_the_run_before_anything_is_sent(
+    monkeypatch, capsys, pluggy, ynab_create_transaction, import_since, expected_error
 ):
     configure_account(monkeypatch, 0, "Fake Checking", CHECKING_ACCOUNT_ID)
-    monkeypatch.setenv("ACCOUNT_0_IMPORT_SINCE", "08/03/2026")
+    monkeypatch.setenv("ACCOUNT_0_IMPORT_SINCE", import_since)
 
     exit_code = run_sync()
 
     assert exit_code == 1
-    assert (
-        "ACCOUNT_0_IMPORT_SINCE must be a day written YYYY-MM-DD"
-        in capsys.readouterr().out
-    )
+    assert expected_error in capsys.readouterr().out
     assert ynab_create_transaction.call_count == 0
+
+
+@pytest.mark.parametrize(
+    ("import_since", "expected_exit_code"), [("2026-03-10", 0), ("2026-03-11", 1)]
+)
+def test_the_latest_import_date_is_the_day_after_today_in_sao_paulo(
+    monkeypatch, pluggy, ynab_create_transaction, import_since, expected_exit_code
+):
+    # 22:30 on 9 March in São Paulo, though already 10 March in UTC. A
+    # transaction made that day makes 10 March a valid date.
+    late_evening = datetime(2026, 3, 10, 1, 30, tzinfo=timezone.utc)
+    configure_account(monkeypatch, 0, "Fake Checking", CHECKING_ACCOUNT_ID)
+    monkeypatch.setenv("ACCOUNT_0_IMPORT_SINCE", import_since)
+    pluggy.add_account(
+        CHECKING_ACCOUNT_ID,
+        last_updated_at=ago(late_evening, hours=10),
+        consent_expires_at=FAR_FUTURE_CONSENT,
+    )
+
+    assert run_sync(now=late_evening) == expected_exit_code
+
+
+@pytest.mark.parametrize("index", [0, 1, 2])
+def test_the_workflow_passes_every_accounts_import_date(index):
+    # A line lost there would switch the bound off without a sound.
+    repository_root = Path(__file__).parent.parent
+    workflow = (repository_root / ".github/workflows/sync-to-ynab.yml").read_text()
+    name = f"ACCOUNT_{index}_IMPORT_SINCE"
+    assert f"\n      {name}: ${{{{ vars.{name} }}}}\n" in workflow
 
 
 def test_stale_connection_fails_the_run(

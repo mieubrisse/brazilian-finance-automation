@@ -110,10 +110,10 @@ the next update moves it to `LOGIN_ERROR` / `USER_AUTHORIZATION_EXPIRED`.
 
 **Renewing the authorization takes Kevin; no API call can renew it.** He repeats
 the connect flow in the dashboard with the MeuPluggy connector. The guide warns
-not to assume the data stays on the same Item afterwards: if the configured
-account ids stop resolving, `import_id` duplicate protection is gone, and the
-`ACCOUNT_<n>_PLUGGY_ID` secrets are updated only after each account's
-`ACCOUNT_<n>_IMPORT_SINCE` is set (see the duplicates section).
+not to assume the data stays on the same Item afterwards: if it has moved to a
+new Item, whether or not the old account ids still resolve, `import_id`
+duplicate protection is gone, and the `ACCOUNT_<n>_PLUGGY_ID` secrets are
+updated only by the procedure in the duplicates section.
 
 Diagnosing
 ----------
@@ -216,12 +216,13 @@ gap began:
 
 - **Never reconnected:** wide enough to cover the gap comfortably. `import_id`
   makes the overlap harmless.
-- **Reconnected:** check that `ACCOUNT_<n>_IMPORT_SINCE` is set for each of
-  the bank's accounts, as "Duplicates, and when protection disappears" below
-  describes. Nothing dated before it is sent, however wide the window. So a gap
-  from before that date cannot be backfilled; enter it by hand from the bank.
-  Without the variable, everything in the window that the budget already holds
-  is duplicated.
+- **Reconnected:** check that `ACCOUNT_<n>_IMPORT_SINCE` was set for this
+  reconnect, for each of the bank's accounts, as "Duplicates, and when
+  protection disappears" below describes. A date left from an earlier reconnect
+  protects nothing. Nothing dated before it is sent, however wide the window.
+  So a gap from before that date cannot be backfilled; enter it by hand from
+  the bank. Without a current date, everything in the window that the budget
+  already holds is duplicated.
 
 Two things do bound a window, the daily one included. `get_transactions` reads
 one page of 500 transactions per account, and fails that account's sync if the
@@ -276,27 +277,36 @@ and the next morning's scheduled run uses the default again.
 What bounds it is `ACCOUNT_<n>_IMPORT_SINCE`, an optional repository variable
 per account holding a day written `YYYY-MM-DD`. Nothing dated before that day
 is sent to YNAB, by scheduled runs and backfills alike. A value that cannot be
-read stops the run before anything is sent. So after a genuine reconnect the
-order is:
+read, or that lies more than a day in the future, stops the run before anything
+is sent. So after a genuine reconnect the order is:
 
 1. Reconnect the bank in the dashboard.
 2. For each account of that connection, set the variable to the day after the
    account's last transaction already in YNAB. One connection can hold several
-   accounts, and each has its own last transaction.
-3. Only then update the `ACCOUNT_<n>_PLUGGY_ID` secrets.
+   accounts, and each has its own last transaction. Check the year: a date a
+   year back is accepted and bounds nothing.
+3. Compare each account with the bank up to that last day, by date and amount
+   rather than by `import_id`, and enter by hand, as cleared, any transaction
+   YNAB lacks. The date leaves it out for good.
+4. Straight afterwards, with no sync run since step 2, update the
+   `ACCOUNT_<n>_PLUGGY_ID` secrets.
 
 ```
 gh variable set ACCOUNT_<n>_IMPORT_SINCE -R mieubrisse/brazilian-finance-automation --body <YYYY-MM-DD>
 ```
 
-There is no race in taking these one at a time: while a secret still holds the
-old id, that account's sync fails with a 404 and sends nothing. The variable
-can stay set afterwards; it does no harm.
+An old id that still works, as it can when an authorization is renewed before
+it expires, keeps importing new days until the secret changes, and the new id
+then sends those days again. So if a sync ran between steps 2 and 4, read the
+date from YNAB again. Only an old id that already returns 404 sends nothing in
+the meantime. The variable may stay set afterwards, but every later reconnect
+needs a new date: the old one bounds nothing.
 
-The date leaves out any transaction from that last day or earlier that YNAB did
-not yet hold. Reconcile the boundary against the bank by date and amount rather
-than trusting `import_id`, and enter a missing one by hand. Allow a day's
-difference there: a transaction made from 21:00 on in São Paulo and imported
+Step 3 cannot wait for a later day. On an account with interest switched on,
+the next run may be the one that compares the closed month, and it enters a
+left-out deposit as interest without failing; entering the deposit afterwards
+counts it twice (see "Nubank's interest"). Allow a day's difference in the
+comparison: a transaction made from 21:00 on in São Paulo and imported
 before 2026-12-23 kept its UTC day, so it sits one day later in YNAB than the
 sync dates it now (Linear KEV-1942).
 

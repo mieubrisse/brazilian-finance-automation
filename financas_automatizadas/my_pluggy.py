@@ -89,8 +89,8 @@ CONSENT_RENEWAL_INSTRUCTIONS = (
     "bank) and sign in. Afterwards check whether the configured account ids "
     "still resolve; if the data moved to a new item, import_id duplicate "
     "protection is gone, so set the matching ACCOUNT_<n>_IMPORT_SINCE "
-    "repository variables before updating the ACCOUNT_<n>_PLUGGY_ID secrets "
-    "(see CLAUDE.md)."
+    "repository variables and straight afterwards, with no sync run in between, "
+    "update the ACCOUNT_<n>_PLUGGY_ID secrets (see CLAUDE.md)."
 )
 
 
