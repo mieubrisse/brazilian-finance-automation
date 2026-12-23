@@ -100,7 +100,8 @@ def test_item_that_cannot_be_seen_does_not_hide_the_others(
     output = run_diagnose(monkeypatch, capsys, f"{OTHER_ITEM_ID}{separator}{ITEM_ID}")
 
     assert "CANNOT see this item: HTTP 404" in output
-    assert "Item 0e0e0e0e...dcba not found" in output
+    assert "=== Item 0e0e0e0e...dcba ===" in output
+    assert "not found" not in output
     assert ERROR_REFERENCE in output, "Pluggy support traces a failure by this"
     assert "Fake Bank" in output
     assert OTHER_ITEM_ID not in output
@@ -230,7 +231,7 @@ ACCOUNT_URL = f"https://api.pluggy.ai/accounts/{ACCOUNT_ID}"
     [
         (ACCOUNT_URL, 403),
         (ACCOUNT_URL, 500),
-        # A refused item read (403) is quoted: an item carries no account data.
+        (ITEM_URL, 403),
         (ITEM_URL, 500),
         (ACCOUNTS_URL, 403),
         (ACCOUNTS_URL, 429),
@@ -238,6 +239,7 @@ ACCOUNT_URL = f"https://api.pluggy.ai/accounts/{ACCOUNT_ID}"
     ids=[
         "account refused",
         "account outage",
+        "item refused",
         "item outage",
         "account list refused",
         "account list rate-limited",
@@ -265,7 +267,7 @@ def test_balance_in_an_error_answer_is_not_printed(
     assert ITEM_ID not in output
 
 
-@pytest.mark.parametrize("url", [ACCOUNT_URL, ACCOUNTS_URL])
+@pytest.mark.parametrize("url", [ACCOUNT_URL, ITEM_URL, ACCOUNTS_URL])
 def test_balance_in_a_corrupt_answer_is_not_printed(
     monkeypatch, capsys, requests_mock, healthy_item, url
 ):

@@ -5,7 +5,12 @@ from zoneinfo import ZoneInfo
 import requests
 from decouple import config
 
-from public_log import PLUGGY_ID_PATTERN, abbreviate, abbreviate_ids_in
+from public_log import (
+    PLUGGY_ID_PATTERN,
+    abbreviate,
+    abbreviate_ids_in,
+    describe_error,
+)
 from schemas import ConnectionHealth, ConnectionProblem, ProblemSeverity, Transaction
 
 PLUGGY_URL = "https://api.pluggy.ai/"
@@ -89,24 +94,33 @@ CONSENT_RENEWAL_INSTRUCTIONS = (
 
 
 def get_api_key(client_id: str, client_secret: str) -> str:
-    response = requests.post(
-        f"{PLUGGY_URL}auth",
-        json={
-            "clientId": client_id,
-            "clientSecret": client_secret,
-        },
-        headers={
-            "accept": "application/json",
-            "content-type": "application/json",
-        },
-    )
-    data = _get_json_or_raise(response, "authenticating with Pluggy")
+    """
+    Logs in to Pluggy. Both programs let a failure here end the run, traceback
+    and all, in a public log, and GitHub does not mask the key, so an error
+    raised here never quotes the answer.
+    """
+    try:
+        response = requests.post(
+            f"{PLUGGY_URL}auth",
+            json={
+                "clientId": client_id,
+                "clientSecret": client_secret,
+            },
+            headers={
+                "accept": "application/json",
+                "content-type": "application/json",
+            },
+        )
+        api_key = _get_json_or_raise(response, "logging in").get("apiKey")
+    except Exception as error:
+        # `from None`, because a traceback prints a chained error in full, and
+        # `requests` reports a corrupt answer by quoting part of it.
+        raise RuntimeError(describe_error(error, "log in to Pluggy")) from None
 
-    api_key = data.get("apiKey")
-    if api_key is None:
+    if not isinstance(api_key, str):
         raise RuntimeError(
-            "Pluggy's authentication response did not contain an API key. "
-            f"Response body: '{response.text}'"
+            "Pluggy accepted the login, but its answer held no API key under "
+            "'apiKey'. The answer is left out because this log is public."
         )
 
     return api_key
@@ -197,9 +211,7 @@ def get_transactions(account_id: str, api_key: str) -> list[Transaction]:
         },
     )
     data = _get_json_or_raise(
-        response,
-        f"fetching transactions for account '{account_id}'",
-        can_quote_answer=False,
+        response, f"fetching transactions for account '{account_id}'"
     )
 
     # Silently dropping the overflow is precisely the kind of quiet
@@ -504,9 +516,7 @@ def _fetch_account(account_id: str, api_key: str) -> dict:
             "needs updating."
         )
 
-    return _get_json_or_raise(
-        response, f"fetching account '{account_id}'", can_quote_answer=False
-    )
+    return _get_json_or_raise(response, f"fetching account '{account_id}'")
 
 
 def _fetch_item(item_id: str, api_key: str) -> dict:
@@ -522,14 +532,14 @@ def _fetch_item(item_id: str, api_key: str) -> dict:
                 "X-API-KEY": api_key,
             },
         )
+        return _get_json_or_raise(response, description)
     except requests.RequestException as request_error:
-        # `from None`, because the original quotes the URL, id included, and a
-        # traceback prints a chained error in full.
+        # `from None`, because the original can quote the answer or the URL, id
+        # included, and a traceback prints a chained error in full.
         raise RuntimeError(
-            f"Could not reach Pluggy when {description}: "
-            f"{abbreviate_ids_in(str(request_error))}"
+            f"Got no readable answer from Pluggy when {description} "
+            f"({type(request_error).__name__})."
         ) from None
-    return _get_json_or_raise(response, description)
 
 
 def _find_latest_daily_cron_fire_time(
@@ -575,30 +585,20 @@ def _parse_optional_timestamp(raw_timestamp: str | None) -> datetime | None:
     return datetime.fromisoformat(raw_timestamp.replace("Z", "+00:00"))
 
 
-def _get_json_or_raise(
-    response: requests.Response, description: str, can_quote_answer: bool = True
-) -> dict:
-    """
-    Pass `can_quote_answer=False` for a read whose answer carries balances or
-    transactions: the error goes to a public log, and an error body can quote
-    the data it failed on.
-    """
+def _get_json_or_raise(response: requests.Response, description: str) -> dict:
     if response.ok:
         return response.json()
 
-    if can_quote_answer:
-        answer = f"Response body: '{abbreviate_ids_in(response.text)}'"
-    else:
-        answer = describe_without_quoting(response)
     raise RuntimeError(
-        f"Pluggy returned HTTP {response.status_code} when {description}. {answer}"
+        f"Pluggy returned HTTP {response.status_code} when {description}. "
+        f"{describe_without_quoting(response)}"
     )
 
 
 def describe_without_quoting(response: requests.Response) -> str:
     """
-    What to print of a failed answer that can quote a balance: only Pluggy's
-    reference for the failure, which its support traces it by.
+    What to print of a failed answer, which can quote the data it failed on:
+    only Pluggy's reference for the failure, which its support traces it by.
     """
     try:
         error_id = str(response.json()["errorId"])

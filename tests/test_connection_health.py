@@ -316,6 +316,7 @@ def test_connection_lookup_failure_names_it_without_its_full_id(pluggy, requests
     assert "HTTP 404" in failure_text
     assert f"fetching bank connection '{ABBREVIATED_ITEM_ID}'" in failure_text
     assert ITEM_ID not in failure_text.lower()
+    assert "not found" not in failure_text
 
 
 def test_unreachable_connection_lookup_names_it_without_its_full_id(
@@ -330,9 +331,34 @@ def test_unreachable_connection_lookup_names_it_without_its_full_id(
         ),
     )
 
-    assert "Max retries exceeded" in failure_text
+    assert "(ConnectionError)" in failure_text
     assert f"fetching bank connection '{ABBREVIATED_ITEM_ID}'" in failure_text
     assert ITEM_ID not in failure_text
+
+
+@pytest.mark.parametrize(
+    ("corrupt_answer", "error_kind"),
+    [
+        (
+            {
+                "exc": requests.exceptions.ChunkedEncodingError(
+                    "InvalidChunkLength(got length b'fake-item-detail', 0 bytes read)"
+                )
+            },
+            "ChunkedEncodingError",
+        ),
+        ({"text": "<html>fake-item-detail</html>"}, "JSONDecodeError"),
+    ],
+    ids=["cut off", "not JSON"],
+)
+def test_corrupt_connection_lookup_is_named_but_not_quoted(
+    pluggy, requests_mock, corrupt_answer, error_kind
+):
+    failure_text = get_lookup_failure_text(pluggy, requests_mock, **corrupt_answer)
+
+    assert f"fetching bank connection '{ABBREVIATED_ITEM_ID}'" in failure_text
+    assert f"({error_kind})" in failure_text
+    assert "fake-item-detail" not in failure_text
 
 
 def test_error_reported_by_pluggy_is_stated_without_full_ids(pluggy):
