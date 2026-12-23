@@ -4,11 +4,12 @@ on:
     inputs:
       lookback_days:
         description: >-
-          Days to look back. Leave blank for the daily default of 6. To
+          Days to look back. Leave blank for the daily default of 14. To
           backfill a gap, set it wide enough to cover the whole gap: this only
           reads what Pluggy has already stored, so it spends no Open Finance
-          allowance. If a bank was reconnected, start after the last
-          transaction already in YNAB instead, or it will be duplicated.
+          allowance. If a bank was reconnected, set the
+          ACCOUNT_<n>_IMPORT_SINCE variable of its accounts first, or what YNAB
+          already holds will be duplicated.
         required: false
         type: string
   schedule:
@@ -32,10 +33,13 @@ jobs:
       # GitHub actually started the run, which can be hours later.
       SCHEDULED_CRON: ${{ github.event.schedule }}
 
+      # ACCOUNT_<n>_IMPORT_SINCE is empty until a bank is reconnected. See
+      # "Duplicates, and when protection disappears" in CLAUDE.md.
       ACCOUNT_0_NAME: ${{ vars.ACCOUNT_0_NAME }}
       ACCOUNT_0_PLUGGY_ID: ${{ secrets.ACCOUNT_0_PLUGGY_ID }}
       ACCOUNT_0_YNAB_BUDGET_ID: ${{ secrets.ACCOUNT_0_YNAB_BUDGET_ID }}
       ACCOUNT_0_YNAB_ID: ${{ secrets.ACCOUNT_0_YNAB_ID }}
+      ACCOUNT_0_IMPORT_SINCE: ${{ vars.ACCOUNT_0_IMPORT_SINCE }}
       # Nubank's feed leaves its interest out; the months before this one were
       # entered by hand. See "Nubank's interest" in CLAUDE.md.
       ACCOUNT_0_INTEREST_SINCE: "2026-12"
@@ -44,11 +48,13 @@ jobs:
       ACCOUNT_1_PLUGGY_ID: ${{ secrets.ACCOUNT_1_PLUGGY_ID }}
       ACCOUNT_1_YNAB_BUDGET_ID: ${{ secrets.ACCOUNT_1_YNAB_BUDGET_ID }}
       ACCOUNT_1_YNAB_ID: ${{ secrets.ACCOUNT_1_YNAB_ID }}
+      ACCOUNT_1_IMPORT_SINCE: ${{ vars.ACCOUNT_1_IMPORT_SINCE }}
 
       ACCOUNT_2_NAME: ${{ vars.ACCOUNT_2_NAME }}
       ACCOUNT_2_PLUGGY_ID: ${{ secrets.ACCOUNT_2_PLUGGY_ID }}
       ACCOUNT_2_YNAB_BUDGET_ID: ${{ secrets.ACCOUNT_2_YNAB_BUDGET_ID }}
       ACCOUNT_2_YNAB_ID: ${{ secrets.ACCOUNT_2_YNAB_ID }}
+      ACCOUNT_2_IMPORT_SINCE: ${{ vars.ACCOUNT_2_IMPORT_SINCE }}
 
     runs-on: ubuntu-latest
     timeout-minutes: 10
