@@ -292,9 +292,11 @@ is sent. So after a genuine reconnect the order is:
    YNAB lacks. The date leaves it out for good.
 4. Straight afterwards, with no sync run since step 2, update the
    `ACCOUNT_<n>_PLUGGY_ID` secrets.
-5. If any of the dates is more than 14 days back, dispatch a sync wide enough to
-   reach it ("Backfilling a gap") before the next scheduled run, which would not
-   fetch the days in between.
+5. If any of the dates is 14 or more days back, make the next sync one you
+   dispatch by hand, before the next scheduled run, with a window a few days
+   wider than the oldest of them needs ("Backfilling a gap"). The default window
+   would not fetch the days in between, and the dates keep the extra width
+   harmless. Otherwise dispatch nothing: the next scheduled run is the first.
 
 ```
 gh variable set ACCOUNT_<n>_IMPORT_SINCE -R mieubrisse/brazilian-finance-automation --body <YYYY-MM-DD>
@@ -310,7 +312,9 @@ needs a new date: the old one bounds nothing.
 Steps 3 and 5 cannot wait for a later day. On an account with interest switched
 on, the next run may be the one that compares the closed month, and it enters a
 missing deposit as interest without failing; the deposit then counts twice once
-it does arrive (see "Nubank's interest"). Allow a day's difference in the
+it does arrive (see "Nubank's interest"). A run dispatched just to check the
+new id can do harm the same way: the balance Pluggy holds may be older than a
+transaction you entered in step 3. Allow a day's difference in the
 comparison: a transaction made from 21:00 on in São Paulo and imported
 before 2026-12-23 kept its UTC day, so it sits one day later in YNAB than the
 sync dates it now (Linear KEV-1942).

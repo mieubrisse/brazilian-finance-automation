@@ -86,8 +86,9 @@ CONSENT_EXPIRY_WARNING_DAYS = 14
 CONSENT_RENEWAL_INSTRUCTIONS = (
     "Renewing takes a person: at https://dashboard.pluggy.ai open Applications "
     "-> this application -> Demo -> Connect Account, choose MeuPluggy (not the "
-    "bank) and sign in. Afterwards check whether the configured account ids "
-    "still resolve; if the data moved to a new item, import_id duplicate "
+    "bank) and sign in. Afterwards check in the dashboard whether the data "
+    "moved to a new item, which it can do while the old account ids still "
+    "resolve. If it moved, import_id duplicate "
     "protection is gone, so do NOT just update the ACCOUNT_<n>_PLUGGY_ID "
     "secrets: follow the numbered steps under 'Duplicates, and when protection "
     "disappears' in CLAUDE.md, which set ACCOUNT_<n>_IMPORT_SINCE first."
