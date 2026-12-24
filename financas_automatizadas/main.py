@@ -387,8 +387,10 @@ def report_problems_and_exit(problems_by_account_name: dict) -> None:
         "Fix the problems above, then re-run this workflow to confirm the sync "
         "is healthy again. If a fix seems to need the bank reconnected at "
         "https://dashboard.pluggy.ai, rule out a fault at Pluggy first: "
-        "reconnecting voids duplicate protection, so ACCOUNT_<n>_IMPORT_SINCE "
-        "has to be set before the new account ID is (see CLAUDE.md)."
+        "reconnecting voids duplicate protection. After a reconnect, do not "
+        "re-run this workflow to check: follow the numbered steps under "
+        "'Duplicates, and when protection disappears' in CLAUDE.md, which also "
+        "say what the first sync has to be."
     )
 
     if is_anything_broken:
