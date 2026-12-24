@@ -278,25 +278,27 @@ What bounds it is `ACCOUNT_<n>_IMPORT_SINCE`, an optional repository variable
 per account holding a day written `YYYY-MM-DD`. Nothing dated before that day
 is sent to YNAB, by scheduled runs and backfills alike. A value that cannot be
 read, or that lies more than a day in the future, stops the run before anything
-is sent. So after a genuine reconnect the order is:
+is sent. So after a genuine reconnect the order is as follows, with steps 2 to 4
+done in one sitting and no sync in between (the scheduled one is at 06:00 UTC):
 
 1. Reconnect the bank in the dashboard.
 2. For each account of that connection, set the variable to the day after the
    account's last transaction already in YNAB. One connection can hold several
    accounts, and each has its own last transaction. Check the year: a date a
-   year back is accepted and bounds nothing. If that last transaction is dated
-   today, do the rest of these steps tomorrow, or whatever else happens today is
-   left out for good.
+   year back is accepted and bounds nothing. If any account's last transaction is
+   dated today in São Paulo, set nothing yet and start this step again tomorrow,
+   or whatever else happens today is left out for good.
 3. Compare each account with the bank up to that last day, by date and amount
    rather than by `import_id`, and enter by hand, as cleared, any transaction
    YNAB lacks. The date leaves it out for good.
-4. Straight afterwards, with no sync run since step 2, update the
-   `ACCOUNT_<n>_PLUGGY_ID` secrets.
+4. Straight afterwards, update the `ACCOUNT_<n>_PLUGGY_ID` secrets.
 5. If any of the dates is 14 or more days back, make the next sync one you
    dispatch by hand, before the next scheduled run, with a window a few days
    wider than the oldest of them needs ("Backfilling a gap"). The default window
    would not fetch the days in between, and the dates keep the extra width
-   harmless. Otherwise dispatch nothing: the next scheduled run is the first.
+   harmless. If step 3 had you enter anything dated yesterday, dispatch it only
+   once Pluggy has collected again, normally by 22:00 in São Paulo. If no date is
+   that old, dispatch nothing: the next scheduled run is the first.
 
 ```
 gh variable set ACCOUNT_<n>_IMPORT_SINCE -R mieubrisse/brazilian-finance-automation --body <YYYY-MM-DD>
@@ -304,15 +306,17 @@ gh variable set ACCOUNT_<n>_IMPORT_SINCE -R mieubrisse/brazilian-finance-automat
 
 An old id that still works, as it can when an authorization is renewed before
 it expires, keeps importing new days until the secret changes, and the new id
-then sends those days again. So if a sync ran between steps 2 and 4, repeat
-steps 2 and 3. Only an old id that already returns 404 sends nothing in
-the meantime. The variable may stay set afterwards, but every later reconnect
-needs a new date: the old one bounds nothing.
+then sends those days again. So if a sync did run between steps 2 and 4, repeat
+steps 2 and 3. If its log also says `Interest: <month> entered`, that entry may
+hold a transaction step 3 now has you enter, so change its amount in YNAB to the
+interest the bank's statement shows for that month. Only an old id that already
+returns 404 sends nothing in the meantime. The variable may stay set afterwards,
+but every later reconnect needs a new date: the old one bounds nothing.
 
-Steps 3 and 5 cannot wait for a later day. On an account with interest switched
-on, the next run may be the one that compares the closed month, and it enters a
-missing deposit as interest without failing; the deposit then counts twice once
-it does arrive (see "Nubank's interest"). A run dispatched just to check the
+Steps 3 and 5 cannot be left for after the next sync. On an account with
+interest switched on, that sync may be the one that compares the closed month,
+and it enters a missing deposit as interest without failing; the deposit then
+counts twice once it does arrive (see "Nubank's interest"). A run dispatched just to check the
 new id can do harm the same way: the balance Pluggy holds may be older than a
 transaction you entered in step 3. Allow a day's difference in the
 comparison: a transaction made from 21:00 on in São Paulo and imported

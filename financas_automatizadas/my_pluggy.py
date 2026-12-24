@@ -91,7 +91,8 @@ CONSENT_RENEWAL_INSTRUCTIONS = (
     "resolve. If it moved, import_id duplicate "
     "protection is gone, so do NOT just update the ACCOUNT_<n>_PLUGGY_ID "
     "secrets: follow the numbered steps under 'Duplicates, and when protection "
-    "disappears' in CLAUDE.md, which set ACCOUNT_<n>_IMPORT_SINCE first."
+    "disappears' in CLAUDE.md from step 2 on, which set "
+    "ACCOUNT_<n>_IMPORT_SINCE first."
 )
 
 
