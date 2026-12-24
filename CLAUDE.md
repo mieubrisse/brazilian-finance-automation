@@ -284,12 +284,17 @@ is sent. So after a genuine reconnect the order is:
 2. For each account of that connection, set the variable to the day after the
    account's last transaction already in YNAB. One connection can hold several
    accounts, and each has its own last transaction. Check the year: a date a
-   year back is accepted and bounds nothing.
+   year back is accepted and bounds nothing. If that last transaction is dated
+   today, do the rest of these steps tomorrow, or whatever else happens today is
+   left out for good.
 3. Compare each account with the bank up to that last day, by date and amount
    rather than by `import_id`, and enter by hand, as cleared, any transaction
    YNAB lacks. The date leaves it out for good.
 4. Straight afterwards, with no sync run since step 2, update the
    `ACCOUNT_<n>_PLUGGY_ID` secrets.
+5. If any of the dates is more than 14 days back, dispatch a sync wide enough to
+   reach it ("Backfilling a gap") before the next scheduled run, which would not
+   fetch the days in between.
 
 ```
 gh variable set ACCOUNT_<n>_IMPORT_SINCE -R mieubrisse/brazilian-finance-automation --body <YYYY-MM-DD>
@@ -297,15 +302,15 @@ gh variable set ACCOUNT_<n>_IMPORT_SINCE -R mieubrisse/brazilian-finance-automat
 
 An old id that still works, as it can when an authorization is renewed before
 it expires, keeps importing new days until the secret changes, and the new id
-then sends those days again. So if a sync ran between steps 2 and 4, read the
-date from YNAB again. Only an old id that already returns 404 sends nothing in
+then sends those days again. So if a sync ran between steps 2 and 4, repeat
+steps 2 and 3. Only an old id that already returns 404 sends nothing in
 the meantime. The variable may stay set afterwards, but every later reconnect
 needs a new date: the old one bounds nothing.
 
-Step 3 cannot wait for a later day. On an account with interest switched on,
-the next run may be the one that compares the closed month, and it enters a
-left-out deposit as interest without failing; entering the deposit afterwards
-counts it twice (see "Nubank's interest"). Allow a day's difference in the
+Steps 3 and 5 cannot wait for a later day. On an account with interest switched
+on, the next run may be the one that compares the closed month, and it enters a
+missing deposit as interest without failing; the deposit then counts twice once
+it does arrive (see "Nubank's interest"). Allow a day's difference in the
 comparison: a transaction made from 21:00 on in São Paulo and imported
 before 2026-12-23 kept its UTC day, so it sits one day later in YNAB than the
 sync dates it now (Linear KEV-1942).

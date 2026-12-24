@@ -88,9 +88,9 @@ CONSENT_RENEWAL_INSTRUCTIONS = (
     "-> this application -> Demo -> Connect Account, choose MeuPluggy (not the "
     "bank) and sign in. Afterwards check whether the configured account ids "
     "still resolve; if the data moved to a new item, import_id duplicate "
-    "protection is gone, so set the matching ACCOUNT_<n>_IMPORT_SINCE "
-    "repository variables and straight afterwards, with no sync run in between, "
-    "update the ACCOUNT_<n>_PLUGGY_ID secrets (see CLAUDE.md)."
+    "protection is gone, so do NOT just update the ACCOUNT_<n>_PLUGGY_ID "
+    "secrets: follow the numbered steps under 'Duplicates, and when protection "
+    "disappears' in CLAUDE.md, which set ACCOUNT_<n>_IMPORT_SINCE first."
 )
 
 
@@ -511,13 +511,12 @@ def _fetch_account(account_id: str, api_key: str) -> dict:
             "and voids import_id duplicate protection (see CLAUDE.md). If "
             "nobody deleted or reconnected the bank, ask Pluggy support first. "
             "If the connection really is gone, reconnect the bank at "
-            "https://dashboard.pluggy.ai, THEN set the matching "
-            "ACCOUNT_<n>_IMPORT_SINCE repository variable to the day after the "
-            "account's last transaction in YNAB, AND ONLY THEN update the "
-            "matching ACCOUNT_<n>_PLUGGY_ID repository secret -- reconnecting "
-            "on its own will NOT fix this, and a new ID without the date "
-            "duplicates what YNAB already holds. If it was already "
-            "reconnected, only the date and the secret are left to do."
+            "https://dashboard.pluggy.ai AND THEN follow the numbered steps "
+            "under 'Duplicates, and when protection disappears' in CLAUDE.md: "
+            "they set ACCOUNT_<n>_IMPORT_SINCE before the new "
+            "ACCOUNT_<n>_PLUGGY_ID. Reconnecting on its own will NOT fix this, "
+            "and a new ID without those steps duplicates or loses "
+            "transactions. If it was already reconnected, start at step 2."
         )
 
     return _get_json_or_raise(response, f"fetching account '{account_id}'")
