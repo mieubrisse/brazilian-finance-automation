@@ -344,9 +344,10 @@ Gotchas
   one, or an advisory names it. `git ls-remote --tags
   https://github.com/<owner>/<action>` gives the commits; where a tag has a
   second line ending in `^{}`, that line's is the one to use.
-- The repository's Actions settings refuse any action from outside GitHub that
-  they do not list, by exact pattern. A run that uses one fails at startup with
-  no job and no log; only its web page says why. The daily sync would then stop.
+- The repository's Actions settings allow GitHub's own actions, those in
+  Kevin's own repositories, and any other only when they list it, by exact
+  pattern. A run that uses one they refuse fails at startup with no job and no
+  log; only its web page says why. The daily sync would then stop.
 
 For the repo owner
 ------------------
