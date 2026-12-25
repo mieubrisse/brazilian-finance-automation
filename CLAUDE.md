@@ -338,6 +338,15 @@ Gotchas
   instead. CI also runs `make test-offline`, which repeats the suite with no
   network at all. The repo is public: fixtures stay synthetic, never ids or
   transactions copied from a run log.
+- The workflows pin each action to a commit, since a tag can be moved to other
+  code, and `.github/install-uv.sh` installs one exact uv checked against its
+  hash. Nothing proposes updates: raise a pin when a run warns or fails over
+  one, or an advisory names it. `git ls-remote --tags
+  https://github.com/<owner>/<action>` gives the commits; where a tag has a
+  second line ending in `^{}`, that line's is the one to use.
+- The repository's Actions settings refuse any action from outside GitHub that
+  they do not list, by exact pattern. A run that uses one fails at startup with
+  no job and no log; only its web page says why. The daily sync would then stop.
 
 For the repo owner
 ------------------

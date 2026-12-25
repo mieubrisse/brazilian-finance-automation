@@ -21,9 +21,9 @@ jobs:
 
     steps:
       - name: Check out repository code
-        uses: actions/checkout@v4
-      - name: Install the latest version of uv
-        uses: astral-sh/setup-uv@v3
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - name: Install uv
+        run: .github/install-uv.sh
       - name: Install Python
         run: uv python install
       # Only secrets belong in this `env`: GitHub prints it, masking only those.
