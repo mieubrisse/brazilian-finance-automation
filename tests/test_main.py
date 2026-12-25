@@ -225,7 +225,7 @@ def test_the_workflow_passes_every_accounts_import_date(index):
     repository_root = Path(__file__).parent.parent
     workflow = (repository_root / ".github/workflows/sync-to-ynab.yml").read_text()
     name = f"ACCOUNT_{index}_IMPORT_SINCE"
-    assert f"\n      {name}: ${{{{ vars.{name} }}}}\n" in workflow
+    assert f"\n          {name}: ${{{{ vars.{name} }}}}\n" in workflow
 
 
 def test_stale_connection_fails_the_run(

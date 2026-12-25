@@ -20,55 +20,57 @@ on:
   # budget, so a sync runs only on the schedule above or by hand.
 jobs:
   sync:
-    env: # Mimics the .env file in the root of the repository
-      YNAB_TOKEN: ${{ secrets.YNAB_TOKEN }}
-      PLUGGY_CLIENT_ID: ${{ secrets.PLUGGY_CLIENT_ID }}
-      PLUGGY_CLIENT_SECRET: ${{ secrets.PLUGGY_CLIENT_SECRET }}
-
-      # Empty on scheduled runs, which the script reads as "use the default".
-      LOOKBACK_DAYS: ${{ inputs.lookback_days }}
-
-      # The cron expression that fired this run, empty on a manual dispatch.
-      # Staleness is measured up to the time it names rather than to when
-      # GitHub actually started the run, which can be hours later.
-      SCHEDULED_CRON: ${{ github.event.schedule }}
-
-      # ACCOUNT_<n>_IMPORT_SINCE is empty until a bank is reconnected. See
-      # "Duplicates, and when protection disappears" in CLAUDE.md.
-      ACCOUNT_0_NAME: ${{ vars.ACCOUNT_0_NAME }}
-      ACCOUNT_0_PLUGGY_ID: ${{ secrets.ACCOUNT_0_PLUGGY_ID }}
-      ACCOUNT_0_YNAB_BUDGET_ID: ${{ secrets.ACCOUNT_0_YNAB_BUDGET_ID }}
-      ACCOUNT_0_YNAB_ID: ${{ secrets.ACCOUNT_0_YNAB_ID }}
-      ACCOUNT_0_IMPORT_SINCE: ${{ vars.ACCOUNT_0_IMPORT_SINCE }}
-      # Nubank's feed leaves its interest out; the months before this one were
-      # entered by hand. See "Nubank's interest" in CLAUDE.md.
-      ACCOUNT_0_INTEREST_SINCE: "2026-12"
-
-      ACCOUNT_1_NAME: ${{ vars.ACCOUNT_1_NAME }}
-      ACCOUNT_1_PLUGGY_ID: ${{ secrets.ACCOUNT_1_PLUGGY_ID }}
-      ACCOUNT_1_YNAB_BUDGET_ID: ${{ secrets.ACCOUNT_1_YNAB_BUDGET_ID }}
-      ACCOUNT_1_YNAB_ID: ${{ secrets.ACCOUNT_1_YNAB_ID }}
-      ACCOUNT_1_IMPORT_SINCE: ${{ vars.ACCOUNT_1_IMPORT_SINCE }}
-
-      ACCOUNT_2_NAME: ${{ vars.ACCOUNT_2_NAME }}
-      ACCOUNT_2_PLUGGY_ID: ${{ secrets.ACCOUNT_2_PLUGGY_ID }}
-      ACCOUNT_2_YNAB_BUDGET_ID: ${{ secrets.ACCOUNT_2_YNAB_BUDGET_ID }}
-      ACCOUNT_2_YNAB_ID: ${{ secrets.ACCOUNT_2_YNAB_ID }}
-      ACCOUNT_2_IMPORT_SINCE: ${{ vars.ACCOUNT_2_IMPORT_SINCE }}
-
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
     steps:
       - name: Check out repository code
-        uses: actions/checkout@v4
-      - name: Install the latest version of uv
-        uses: astral-sh/setup-uv@v3
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - name: Install uv
+        uses: astral-sh/setup-uv@caf0cab7a618c569241d31dcd442f54681755d39  # v3.2.4
+        with:
+          version: "0.14.0"
       - run: uv --version
       - name: Install Python
         run: uv python install  # Installs the version in the .python-version file in the root of the repo
       - run: uv run python --version
+      # The credentials are scoped to this step, so that no action is handed them.
       - name: Run sync to YNAB
+        env: # Mimics the .env file in the root of the repository
+          YNAB_TOKEN: ${{ secrets.YNAB_TOKEN }}
+          PLUGGY_CLIENT_ID: ${{ secrets.PLUGGY_CLIENT_ID }}
+          PLUGGY_CLIENT_SECRET: ${{ secrets.PLUGGY_CLIENT_SECRET }}
+
+          # Empty on scheduled runs, which the script reads as "use the default".
+          LOOKBACK_DAYS: ${{ inputs.lookback_days }}
+
+          # The cron expression that fired this run, empty on a manual dispatch.
+          # Staleness is measured up to the time it names rather than to when
+          # GitHub actually started the run, which can be hours later.
+          SCHEDULED_CRON: ${{ github.event.schedule }}
+
+          # ACCOUNT_<n>_IMPORT_SINCE is empty until a bank is reconnected. See
+          # "Duplicates, and when protection disappears" in CLAUDE.md.
+          ACCOUNT_0_NAME: ${{ vars.ACCOUNT_0_NAME }}
+          ACCOUNT_0_PLUGGY_ID: ${{ secrets.ACCOUNT_0_PLUGGY_ID }}
+          ACCOUNT_0_YNAB_BUDGET_ID: ${{ secrets.ACCOUNT_0_YNAB_BUDGET_ID }}
+          ACCOUNT_0_YNAB_ID: ${{ secrets.ACCOUNT_0_YNAB_ID }}
+          ACCOUNT_0_IMPORT_SINCE: ${{ vars.ACCOUNT_0_IMPORT_SINCE }}
+          # Nubank's feed leaves its interest out; the months before this one were
+          # entered by hand. See "Nubank's interest" in CLAUDE.md.
+          ACCOUNT_0_INTEREST_SINCE: "2026-12"
+
+          ACCOUNT_1_NAME: ${{ vars.ACCOUNT_1_NAME }}
+          ACCOUNT_1_PLUGGY_ID: ${{ secrets.ACCOUNT_1_PLUGGY_ID }}
+          ACCOUNT_1_YNAB_BUDGET_ID: ${{ secrets.ACCOUNT_1_YNAB_BUDGET_ID }}
+          ACCOUNT_1_YNAB_ID: ${{ secrets.ACCOUNT_1_YNAB_ID }}
+          ACCOUNT_1_IMPORT_SINCE: ${{ vars.ACCOUNT_1_IMPORT_SINCE }}
+
+          ACCOUNT_2_NAME: ${{ vars.ACCOUNT_2_NAME }}
+          ACCOUNT_2_PLUGGY_ID: ${{ secrets.ACCOUNT_2_PLUGGY_ID }}
+          ACCOUNT_2_YNAB_BUDGET_ID: ${{ secrets.ACCOUNT_2_YNAB_BUDGET_ID }}
+          ACCOUNT_2_YNAB_ID: ${{ secrets.ACCOUNT_2_YNAB_ID }}
+          ACCOUNT_2_IMPORT_SINCE: ${{ vars.ACCOUNT_2_IMPORT_SINCE }}
         run: make run
       # Tells healthchecks.io how the run ended, so a failure or a missing run
       # alerts through healthchecks.io rather than GitHub's notifications. It

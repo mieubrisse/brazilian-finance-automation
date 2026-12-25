@@ -338,6 +338,11 @@ Gotchas
   instead. CI also runs `make test-offline`, which repeats the suite with no
   network at all. The repo is public: fixtures stay synthetic, never ids or
   transactions copied from a run log.
+- The workflows pin each action to a commit and uv to a version, since a tag can
+  be moved to other code. Nothing proposes updates: raise a pin when a run warns
+  or fails over one, or an advisory names it. `git ls-remote --tags
+  https://github.com/<owner>/<action>` gives the commits; where a tag has a
+  second line ending in `^{}`, that line's is the one to use.
 
 For the repo owner
 ------------------
